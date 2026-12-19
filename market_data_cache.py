@@ -207,8 +207,11 @@ class MarketCache:
             if last_date:
                 # Only fetch from the day after last cached date
                 start = last_date + timedelta(days=1)
-                if start >= date.today():
-                    # Nothing to fetch — already up to date
+                today = date.today()
+                # Preserve today's existing refresh behavior and skip
+                # requests containing only Saturday/Sunday.
+                last_possible = today - timedelta(days=max(0, today.weekday() - 4))
+                if start >= today or start > last_possible:
                     return existing
                 new_df = self._yf_download_single(ticker, start=start)
                 if not new_df.empty:

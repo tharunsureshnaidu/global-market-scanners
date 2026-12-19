@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from sqlalchemy import desc, func, select
 
+from apex.api import operations
 from apex.db import SessionLocal
 from apex.models import (
     Alert,
+    AssetType,
     Document,
     Event,
     EventSecurity,
@@ -20,9 +23,11 @@ from apex.models import (
     Issuer,
     ListingStatus,
     NewsItem,
+    OpportunityState,
     Prediction,
     RecommendationSnapshot,
     PredictionOutcome,
+    PredictionStatus,
     PolicyExposure,
     RegimeHistory,
     Relationship,
@@ -35,6 +40,8 @@ from apex.models import (
 from apex.workers.health import health_report
 
 app = FastAPI(title="APEX", version="0.1.0")
+
+app.include_router(operations.router)
 
 
 def _yf_ticker(symbol: str, country: str) -> str:
@@ -68,18 +75,33 @@ def _ser(sec: Security | None) -> dict[str, Any] | None:
 
 @app.get("/health")
 def health() -> dict:
-    return health_report()
+    return {**health_report(), "engine": operations.engine()}
 
 
 @app.get("/api/overview")
-def overview() -> dict:
+def overview(country: str | None = None) -> dict:
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=24)
+    code = operations.market_code(country) if country else None
+    listings = select(func.count()).select_from(Security).where(Security.status == ListingStatus.ACTIVE)
+    events = select(func.count()).select_from(Event)
+    def security_count(model):
+        query = select(func.count()).select_from(model)
+        if code:
+            query = query.join(Security, model.security_id == Security.security_id).where(
+                Security.country == code
+            )
+        return query
+    if code:
+        listings = listings.where(Security.country == code)
+        events = events.where(Event.country == code)
     with SessionLocal() as s:
         counts = {
-            "securities": s.query(func.count(Security.security_id)).scalar(),
-            "events": s.query(func.count(Event.event_id)).scalar(),
-            "scores": s.query(func.count(SignalScore.score_id)).scalar(),
-            "predictions": s.query(func.count(Prediction.prediction_id)).scalar(),
-            "alerts": s.query(func.count(Alert.alert_id)).scalar(),
+            "securities": s.scalar(listings),
+            "events": s.scalar(events),
+            "scores": s.scalar(security_count(SignalScore)),
+            "predictions": s.scalar(security_count(Prediction)),
+            "signals_24h": s.scalar(security_count(Signal).where(Signal.available_at >= cutoff)),
+            "alerts": s.scalar(select(func.count()).select_from(Alert)),
         }
     return {"counts": counts, "health_ok": health_report()["ok"]}
 
@@ -558,80 +580,130 @@ def capabilities(category: str | None = None) -> dict:
         caps.list_capabilities(category)]}
 
 
+def _score_payload(sc: SignalScore) -> dict:
+    signal = (sc.evidence or {}).get("signal") or {}
+    return {
+        "score": sc.opportunity_score, "state": sc.state.value,
+        "components": sc.components, "missing_info": sc.missing_info,
+        "regime": sc.regime, "as_of": sc.as_of.isoformat(),
+        "price_as_of": signal.get("date"),
+    }
+
+
 @app.get("/api/scores")
 def scores(
     country: str | None = None,
     state: str | None = None,
-    limit: int = Query(50, le=200),
+    limit: int = Query(50, ge=1, le=200),
+    latest_only: bool = False,
 ) -> list[dict]:
-    with SessionLocal() as s:
-        q = (
-            select(SignalScore, Security)
-            .join(Security, SignalScore.security_id == Security.security_id)
-            .order_by(desc(SignalScore.opportunity_score))
-            .limit(limit * 3)
+    try:
+        states = (OpportunityState(state.upper()),) if state else ()
+    except ValueError:
+        return []
+    return _score_rows(country, limit, latest_only, states)
+
+
+def _score_rows(country: str | None, limit: int, latest_only: bool,
+                states: tuple[OpportunityState, ...] = (), *,
+                equities_only: bool = False, include_evidence: bool = False,
+                provider_symbol: str | None = None) -> list[dict]:
+    query = select(SignalScore, Security).join(
+        Security, SignalScore.security_id == Security.security_id
+    )
+    if country:
+        query = query.where(Security.country == country.upper())
+    if equities_only:
+        query = query.where(Security.asset_type.in_((AssetType.EQUITY, AssetType.ADR)))
+    if provider_symbol:
+        reference = Security.provider_refs["yfinance"].as_string()
+        query = query.where((reference == provider_symbol) |
+                            (reference.is_(None) & (Security.symbol == provider_symbol)))
+    if latest_only:
+        # Find the latest observation before filtering by state or ranking scores.
+        rank = func.row_number().over(
+            partition_by=SignalScore.security_id,
+            order_by=(SignalScore.as_of.desc(), SignalScore.created_at.desc(),
+                      SignalScore.score_id.desc()),
+        ).label("recency")
+        ranked = query.where(Security.status == ListingStatus.ACTIVE).with_only_columns(
+            SignalScore.score_id, rank
+        ).subquery()
+        query = query.join(ranked, ranked.c.score_id == SignalScore.score_id).where(
+            ranked.c.recency == 1
         )
-        rows = s.execute(q).all()
-        out = []
-        for sc, sec in rows:
-            if country and sec.country != country.upper():
-                continue
-            if state and sc.state.value != state.upper():
-                continue
-            out.append({
-                "security_id": sec.security_id,
-                "symbol": sec.symbol,
-                "name": sec.name,
-                "country": sec.country,
-                "score": sc.opportunity_score,
-                "state": sc.state.value,
-                "components": sc.components,
-                "missing_info": sc.missing_info,
-                "regime": sc.regime,
-                "as_of": sc.as_of.isoformat(),
-            })
-            if len(out) >= limit:
-                break
-        return out
+    if states:
+        query = query.where(SignalScore.state.in_(states))
+    query = query.order_by(SignalScore.opportunity_score.desc(),
+                           SignalScore.as_of.desc(), SignalScore.score_id).limit(limit)
+    with SessionLocal() as s:
+        return [
+            {"security_id": sec.security_id, "symbol": sec.symbol,
+             "name": sec.name, "country": sec.country, **_score_payload(score),
+             **({"evidence": score.evidence} if include_evidence else {})}
+            for score, sec in s.execute(query)
+        ]
 
 
 @app.get("/api/predictions")
 def predictions(
     status: str | None = None,
-    limit: int = Query(50, le=200),
+    limit: int = Query(50, ge=1, le=200),
+    country: str | None = None,
+    outcome: str | None = None,
+    symbol: str | None = Query(None, max_length=40),
 ) -> list[dict]:
+    from apex.predictions.ledger import HORIZON_DAYS, OUTCOME_METHOD, daily_prediction_rank, forecast_target
+
+    ranked = daily_prediction_rank()
+    verified = PredictionOutcome.notes.startswith(OUTCOME_METHOD + " ")
     with SessionLocal() as s:
         q = (
-            select(Prediction, PredictionOutcome, Security)
+            select(Prediction, PredictionOutcome, Security, ranked.c.daily_rank)
             .join(Security, Prediction.security_id == Security.security_id)
-            .outerjoin(
-                PredictionOutcome,
-                Prediction.prediction_id == PredictionOutcome.prediction_id,
-            )
-            .order_by(desc(Prediction.created_at))
+            .join(ranked, ranked.c.prediction_id == Prediction.prediction_id)
+            .outerjoin(PredictionOutcome, Prediction.prediction_id == PredictionOutcome.prediction_id)
+            .order_by((ranked.c.daily_rank == 1).desc(), desc(Prediction.created_at), Prediction.prediction_id)
             .limit(limit)
         )
+        if country:
+            q = q.where(Security.country == country.upper())
+        if symbol:
+            q = q.where(Security.symbol == symbol.strip().upper())
         if status:
-            q = q.where(Prediction.status == status)
+            try:
+                q = q.where(Prediction.status == PredictionStatus(status.lower()), ranked.c.daily_rank == 1)
+            except ValueError as exc:
+                raise HTTPException(422, "unknown prediction status") from exc
+        if outcome in {"hit", "miss"}:
+            q = q.where(ranked.c.daily_rank == 1, verified, PredictionOutcome.hit.is_(outcome == "hit"))
+        elif outcome:
+            raise HTTPException(422, "outcome must be hit or miss")
         rows = s.execute(q).all()
-        return [
-            {
-                "prediction_id": p.prediction_id,
-                "symbol": sec.symbol,
-                "country": sec.country,
-                "model": p.model_name,
-                "horizon": p.horizon,
-                "expected_return": p.expected_return,
-                "probability": p.probability,
-                "status": p.status.value,
-                "created_at": p.created_at.isoformat(),
-                "resolve_by": p.resolve_by.isoformat(),
-                "actual_return": o.actual_return if o else None,
-                "excess_return": o.excess_return if o else None,
-                "hit": o.hit if o else None,
-            }
-            for p, o, sec in rows
-        ]
+    results = []
+    for p, o, sec, daily_rank in rows:
+        confirmed = bool(daily_rank == 1 and o and (o.notes or "").startswith(OUTCOME_METHOD + " "))
+        window = o.notes.split()[1:] if confirmed else []
+        label = ("hit" if o.hit else "miss") if confirmed and o.hit is not None else None
+        if not label:
+            label = ("no_direction" if confirmed else "legacy_unverified") if o else p.status.value
+        if daily_rank > 1:
+            label = "duplicate"
+        results.append({
+            "prediction_id": p.prediction_id, "symbol": sec.symbol, "country": sec.country,
+            "model": p.model_name, "model_version": p.model_version, "horizon": p.horizon,
+            "horizon_sessions": HORIZON_DAYS.get(p.horizon),
+            "expected_return": p.expected_return, "probability": p.probability,
+            "target": forecast_target(p.model_name), "status": p.status.value, "outcome": label,
+            "created_at": p.created_at.isoformat(), "resolve_by": p.resolve_by.isoformat(),
+            "actual_return": o.actual_return if confirmed else None,
+            "benchmark_return": o.benchmark_return if confirmed else None,
+            "excess_return": o.excess_return if confirmed else None,
+            "hit": o.hit if confirmed else None,
+            "entry_date": window[0] if len(window) == 2 else None,
+            "exit_date": window[1] if len(window) == 2 else None,
+        })
+    return results
 
 
 @app.get("/api/briefing")
@@ -649,32 +721,45 @@ def briefing(market: str = "IN", horizon: str = "20d") -> dict:
             .where(RecommendationSnapshot.market == country,
                    RecommendationSnapshot.task == "morning_briefing",
                    RecommendationSnapshot.horizon == horizon)
-            .order_by(desc(RecommendationSnapshot.as_of_date))
+            .order_by(desc(RecommendationSnapshot.as_of_date),
+                      desc(RecommendationSnapshot.created_at))
             .limit(1)).scalar_one_or_none()
     if snap is None:
         raise HTTPException(404, "no briefing snapshot yet")
     payload = snap.payload or {}
+    body = payload.get("briefing") or payload
     return {
+        **body,
         "snapshot_id": snap.snapshot_id,
-        "as_of": str(snap.as_of_date),
+        "snapshot_date": str(snap.as_of_date),
+        "saved_at": snap.created_at.replace(tzinfo=timezone.utc).isoformat(),
+        "as_of": body.get("as_of"),
         "market": country,
         "horizon": horizon,
-        **(payload.get("briefing") or payload),
     }
 
 
 @app.get("/api/regime")
-def regime() -> list[dict]:
+def regime(country: str | None = None, latest_only: bool = False) -> list[dict]:
+    query = select(RegimeHistory)
+    if country:
+        query = query.where(RegimeHistory.market == operations.market_code(country))
+    if latest_only:
+        latest = select(RegimeHistory.market, func.max(RegimeHistory.as_of).label("day")).group_by(
+            RegimeHistory.market
+        ).subquery()
+        query = query.join(latest, (latest.c.market == RegimeHistory.market)
+                           & (latest.c.day == RegimeHistory.as_of))
     with SessionLocal() as s:
-        rows = s.execute(
-            select(RegimeHistory).order_by(desc(RegimeHistory.as_of)).limit(30)
-        ).scalars().all()
+        rows = s.scalars(query.order_by(RegimeHistory.as_of.desc(), RegimeHistory.market).limit(30)).all()
         return [
             {
                 "market": r.market,
                 "as_of": r.as_of.isoformat(),
                 "regime": r.regime.value,
                 "confidence": r.confidence,
+                "price_as_of": (r.metrics or {}).get("price_as_of"),
+                "benchmark": (r.metrics or {}).get("benchmark"),
             }
             for r in rows
         ]
@@ -683,7 +768,7 @@ def regime() -> list[dict]:
 @app.get("/api/workers")
 def workers() -> dict:
     """Worker heartbeats + system resource snapshot (spec dashboard #26)."""
-    return health_report()
+    return health()
 
 
 @app.get("/api/universe")
@@ -735,11 +820,11 @@ def documents(
 
 
 @app.get("/api/predictions/metrics")
-def prediction_metrics() -> dict:
-    """Ledger summary — hit rate, Brier-ish calibration, by market/horizon."""
+def prediction_metrics(country: str | None = None, symbol: str | None = Query(None, max_length=40)) -> dict:
+    """Ledger counts and scores for completed forecast windows."""
     from apex.predictions.ledger import ledger_metrics
 
-    return ledger_metrics()
+    return ledger_metrics(country.upper() if country else None, symbol=symbol)
 
 
 @app.get("/api/securities/{security_id}")
@@ -753,7 +838,8 @@ def security_detail(security_id: str) -> dict:
         latest_score = s.execute(
             select(SignalScore)
             .where(SignalScore.security_id == security_id)
-            .order_by(desc(SignalScore.as_of))
+            .order_by(desc(SignalScore.as_of), desc(SignalScore.created_at),
+                      desc(SignalScore.score_id))
             .limit(1)
         ).scalar_one_or_none()
         latest_fund = s.execute(
@@ -790,12 +876,7 @@ def security_detail(security_id: str) -> dict:
         "issuer": {"issuer_id": issuer.issuer_id, "name": issuer.name}
         if issuer else None,
         "latest_score": {
-            "as_of": latest_score.as_of.isoformat(),
-            "score": latest_score.opportunity_score,
-            "state": latest_score.state.value,
-            "components": latest_score.components,
-            "missing_info": latest_score.missing_info,
-            "regime": latest_score.regime,
+            **_score_payload(latest_score),
             "evidence": latest_score.evidence,
         } if latest_score else None,
         "latest_fundamentals": {
@@ -948,18 +1029,26 @@ def list_signals(
     security_id: str | None = None,
     signal_type: str | None = None,
     limit: int = Query(100, le=1000),
+    country: str | None = None,
 ) -> list[dict]:
     with SessionLocal() as s:
-        q = select(Signal).order_by(desc(Signal.available_at)).limit(limit)
+        q = (
+            select(Signal, Security.symbol, Security.country)
+            .outerjoin(Security, Security.security_id == Signal.security_id)
+            .order_by(desc(Signal.available_at)).limit(limit)
+        )
+        if country:
+            q = q.where(Security.country == country.upper())
         if security_id:
             q = q.where(Signal.security_id == security_id)
         if signal_type:
             q = q.where(Signal.signal_type == signal_type)
-        rows = s.execute(q).scalars().all()
+        rows = s.execute(q).all()
         return [
             {
                 "signal_id": r.signal_id,
                 "security_id": r.security_id,
+                "symbol": symbol, "country": market,
                 "signal_type": r.signal_type,
                 "direction": r.direction,
                 "signal_value": r.signal_value,
@@ -973,7 +1062,7 @@ def list_signals(
                 "evidence": r.evidence,
                 "risk_flags": r.risk_flags,
             }
-            for r in rows
+            for r, symbol, market in rows
         ]
 
 
@@ -1767,7 +1856,6 @@ def pit_panel_endpoint(
     from datetime import date as _date
 
     from apex.analysis import pit_panel as pp
-    from apex.db import SessionLocal
 
     with SessionLocal() as s:
         if coverage:
@@ -1948,280 +2036,9 @@ def v1_ml_models() -> dict:
     return ml_models()
 
 
+_DASHBOARD_HTML = Path(__file__).with_name("market_dashboard.html").read_text(encoding="utf-8")
+
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard() -> str:
     return _DASHBOARD_HTML
-
-
-_DASHBOARD_HTML = """<!doctype html>
-<html><head><meta charset="utf-8"><title>APEX</title>
-<style>
-body{font-family:system-ui;margin:2rem;background:#0f1115;color:#e6e6e6}
-h1{font-size:1.4rem}h2{font-size:1.05rem;margin-top:1.5rem}
-table{border-collapse:collapse;width:100%;font-size:.85rem}
-td,th{border-bottom:1px solid #2a2f3a;padding:.35rem .5rem;text-align:left}
-.state-CONFIRMED_SETUP{color:#4ade80}.state-SETUP_FORMING{color:#a3e635}
-.state-WATCH{color:#facc15}.state-AVOID,.state-INVALIDATED{color:#f87171}
-.score{font-variant-numeric:tabular-nums}
-.muted{color:#8b93a7}.card{display:inline-block;background:#171a21;border:1px solid #2a2f3a;border-radius:8px;padding:.8rem 1rem;margin:.3rem}
-</style></head><body>
-<h1>APEX — market intelligence</h1>
-<div id="health"></div>
-<div id="system"></div>
-<h2>Morning briefing</h2><div id="briefing"></div>
-<h2>Universe coverage</h2><div id="universe"></div>
-<h2>Workers</h2><div id="workers"></div>
-<h2>Top opportunity scores</h2><div id="scores"></div>
-<h2>Recent events</h2><div id="events"></div>
-<h2>Intelligence — what changed (48h)</h2><div id="intel"></div>
-<h2>Insider & pledge activity</h2><div id="insider"></div>
-<h2>Company intelligence</h2>
-<div><input id="cqsym" placeholder="symbol e.g. RELIANCE" size="18">
- <button onclick="loadCompany()">Load</button>
- <button onclick="loadVerdict()">Verdict</button>
- <select id="verth"><option value="swing">swing</option><option value="medium">medium</option><option value="long">long</option></select>
- <span id="cqmsg" class="muted"></span></div>
-<div id="company"></div>
-<div id="verdict"></div>
-<h2>Event outcome stats</h2><div id="evstats"></div>
-<h2>Investment verdicts (7d)</h2><div id="verdictsum"></div>
-<h2>Investigations</h2>
-<div>
- <input id="invq" placeholder="symbol or question" size="24">
- <select id="invk"><option>user</option><option>company</option><option>market</option><option>event</option><option>anomaly</option><option>institutional</option></select>
- <button onclick="runInv()">Run investigation</button>
- <span id="invmsg" class="muted"></span>
-</div>
-<div id="invdetail"></div>
-<div id="invtable"></div>
-<h2>Capabilities</h2><div id="caps"></div>
-<h2>IR / newsroom sources</h2><div id="irsrc"></div>
-<h2>Regime</h2><div id="regime"></div>
-<h2>Predictions</h2><div id="preds"></div>
-<h2>Recent filings/documents</h2><div id="docs"></div>
-<h2>Strategy registry</h2><div id="strategies"></div>
-<h2>Research experiments</h2><div id="experiments"></div>
-<h2>ML models</h2><div id="mlmodels"></div>
-<h2>Knowledge base</h2><div id="kb"></div>
-<h2>Open alerts</h2><div id="alerts"></div>
-<script>
-async function j(u){const r=await fetch(u);return r.json()}
-function esc(s){return String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-// --- intelligence layer (isolated: legacy fetch failures can't kill it) ---
-async function loadIntel(){
- try{
-  const isum=await j('/api/intelligence/summary?hours=48');
-  const groups=isum.groups||{};
-  document.getElementById('intel').innerHTML=
-   `<div class="card">events ${isum.n_events} · verified ${isum.n_verified}/${isum.n_events}</div>`+
-   Object.entries(groups).map(([g,evs])=>`<div class="card"><b>${esc(g)}</b> ×${evs.length}<div class="muted">${evs.slice(0,3).map(e=>`• ${esc(e.headline).slice(0,100)} <i>(${esc(e.verification)})</i>`).join('<br>')}</div></div>`).join('')||'<span class="muted">none in window</span>';
- }catch(e){document.getElementById('intel').innerHTML='<span class="muted">unavailable</span>'}
- try{
-  const ins=await j('/api/intelligence/insider/summary?days=7&market=IN');
-  document.getElementById('insider').innerHTML=
-   `<div class="card">${ins.market} · ${ins.days}d: ${ins.n_events} events — ${ins.n_buy_side} buy-side / ${ins.n_sell_side} sell-side</div>`+
-   '<table><tr><th>Type</th><th>Headline</th><th>Mat</th></tr>'+
-   (ins.top||[]).map(e=>`<tr><td>${esc(e.type)}</td><td>${esc(e.headline).slice(0,110)}</td><td>${e.materiality}</td></tr>`).join('')+'</table>';
- }catch(e){document.getElementById('insider').innerHTML='<span class="muted">unavailable</span>'}
- try{
-  const es=await j('/api/intelligence/event-stats?market=IN');
-  document.getElementById('evstats').innerHTML=
-   `<div class="card">${es.n_types} types · ${es.n_usable} usable</div>`+
-   '<table><tr><th>Type</th><th>Events</th><th>Eval</th><th>Mean CAR(10d)</th><th>t</th><th>Hit%</th><th>Usable</th></tr>'+
-   (es.stats||[]).filter(r=>r.n_events>0).map(r=>`<tr><td>${esc(r.event_type)}</td><td>${r.n_events}</td><td>${r.n_evaluated}</td><td>${r.mean_car_post??'—'}</td><td>${r.t_stat??'—'}</td><td>${r.hit_rate??'—'}</td><td>${r.usable?'<b style="color:#4ade80">yes</b>':'<span class="muted">no</span>'}</td></tr>`).join('')+'</table>';
- }catch(e){document.getElementById('evstats').innerHTML='<span class="muted">unavailable</span>'}
- try{
-  const cp=await j('/api/capabilities');
-  const byCat={};
-  (cp.capabilities||[]).forEach(c=>{(byCat[c.category]=byCat[c.category]||[]).push(c)});
-  document.getElementById('caps').innerHTML=Object.entries(byCat).map(([cat,cs])=>
-   `<div class="card"><b>${esc(cat)}</b> ×${cs.length}<div class="muted">${cs.map(c=>esc(c.capability_id)).join(' · ')}</div></div>`).join('');
- }catch(e){document.getElementById('caps').innerHTML='<span class="muted">unavailable</span>'}
- try{
-  const ir=await j('/api/intelligence/ir-sources');
-  const arr=Array.isArray(ir)?ir:(ir.sources||[]);
-  const en=arr.filter(x=>x.enabled!==false).length;
-  document.getElementById('irsrc').innerHTML=
-   `<div class="card">${arr.length} sources · ${en} enabled</div>`+
-   '<table><tr><th>Symbol</th><th>Kind</th><th>URL</th><th>Enabled</th></tr>'+
-   arr.slice(0,15).map(x=>`<tr><td>${esc(x.symbol)}</td><td>${esc(x.kind)}</td><td class="muted">${esc((x.url||'').slice(0,80))}</td><td>${x.enabled===false?'no':'yes'}</td></tr>`).join('')+'</table>';
- }catch(e){document.getElementById('irsrc').innerHTML='<span class="muted">unavailable</span>'}
- try{
-  const vs=await j('/api/intelligence/verdicts?market=IN&days=7');
-  const dist=vs.distribution||{};
-  const colors={'STRONG_BUY_CANDIDATE':'#4ade80','BUY_CANDIDATE':'#a3e635','HOLD_WATCH':'#facc15','AVOID':'#fb923c','HIGH_RISK':'#f87171','INSUFFICIENT_EVIDENCE':'#8b93a7','NO_RECOMMENDATION':'#8b93a7'};
-  document.getElementById('verdictsum').innerHTML=
-   `<div class="card">${vs.n_verdicts} verdicts · 7d</div>`+
-   Object.entries(dist).map(([k,n])=>`<div class="card" style="border-color:${colors[k]||'#2a2f3a'}"><b style="color:${colors[k]||'#e6e6e6'}">${esc(k)}</b> ×${n}<div class="muted">${esc(((vs.symbols||{})[k]||[]).join(', '))}</div></div>`).join('')||'<span class="muted">none yet — run apex verdict SYMBOL</span>';
- }catch(e){document.getElementById('verdictsum').innerHTML='<span class="muted">unavailable</span>'}
- await refreshInvTable();
-}
-loadIntel();
-async function loadVerdict(){
- const sym=(document.getElementById('cqsym').value||'').trim().toUpperCase();
- const el=document.getElementById('verdict');
- const msg=document.getElementById('cqmsg');
- if(!sym){msg.textContent='symbol required';return}
- const hor=document.getElementById('verth').value;
- msg.textContent='assessing…';
- try{
-  const r=await fetch('/api/intelligence/verdict/assess',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({symbol:sym,market:'IN',horizon:hor})});
-  const d=await r.json();
-  if(!r.ok){msg.textContent='error: '+(d.detail||r.status);el.innerHTML='';return}
-  msg.textContent='';
-  const colors={'STRONG_BUY_CANDIDATE':'#4ade80','BUY_CANDIDATE':'#a3e635','HOLD_WATCH':'#facc15','AVOID':'#fb923c','HIGH_RISK':'#f87171','INSUFFICIENT_EVIDENCE':'#8b93a7','NO_RECOMMENDATION':'#8b93a7'};
-  const col=colors[d.verdict]||'#e6e6e6';
-  const doms=Object.entries(d.domain_assessments||{}).map(([k,v])=>
-   `<tr><td>${esc(k)}</td><td style="color:${v.direction==='positive'?'#4ade80':v.direction==='negative'?'#f87171':'#8b93a7'}">${esc(v.direction)}</td><td>${v.confidence}</td><td>${v.score??'—'}</td></tr>`).join('');
-  const confs=(d.conflicts||[]).map(c=>`<div class="muted">⚠ ${esc(c.pair)}: ${esc(c.detail)}</div>`).join('');
-  const miss=(d.missing_info||[]).length?`<div class="muted">missing: ${esc(d.missing_info.join(', '))}</div>`:'';
-  const reasons=(d.reasons||[]).map(x=>`<div class="muted">• ${esc(x)}</div>`).join('');
-  el.innerHTML=`<div class="card" style="border-color:${col};min-width:520px"><b style="color:${col};font-size:1.1rem">${esc(d.verdict)}</b> <span class="muted">${esc(d.symbol)} · ${d.horizon_label} · conf ${d.confidence}</span>
-   <table style="margin-top:.5rem"><tr><th>Domain</th><th>Dir</th><th>Conf</th><th>Score</th></tr>${doms}</table>
-   ${confs}${miss}${reasons}</div>`;
- }catch(e){msg.textContent='request failed: '+e}
-}
-(async()=>{
- const h=await j('/api/overview');
- document.getElementById('health').innerHTML=
-  `<div class="card">securities ${h.counts.securities}</div>
-   <div class="card">events ${h.counts.events}</div>
-   <div class="card">scores ${h.counts.scores}</div>
-   <div class="card">predictions ${h.counts.predictions}</div>
-   <div class="card">alerts ${h.counts.alerts}</div>
-   <div class="card">health ${h.health_ok?'OK':'DEGRADED'}</div>`;
- const w=await j('/api/workers');
- const sy=w.system||{};
- if(sy.ram_percent!=null)
-  document.getElementById('system').innerHTML=
-   `<div class="card">cpu ${sy.cpu_percent}%</div>
-    <div class="card">ram ${sy.ram_used_gb}/${sy.ram_total_gb}GB (${sy.ram_percent}%)</div>
-    <div class="card">disk ${sy.disk_used_gb}/${sy.disk_total_gb}GB (${sy.disk_percent}%)</div>
-    <div class="card">swap ${sy.swap_percent}%</div>`;
- document.getElementById('workers').innerHTML='<table><tr><th>Worker</th><th>Status</th><th>Last run</th><th>Runs</th><th>Error</th></tr>'+
-  (w.workers||[]).map(x=>`<tr><td>${esc(x.worker)}</td><td>${x.status}${x.stale?' <b style="color:#f87171">STALE</b>':''}</td><td>${x.last_run_at||''}</td><td>${x.run_count}</td><td class="muted">${esc(x.last_error||'')}</td></tr>`).join('')+'</table>';
- const bf=[];
- for(const mk of ['IN','US']){
-  try{bf.push(await j(`/api/briefing?market=${mk}`))}catch(e){bf.push({market:mk,error:'no snapshot yet'})}
- }
- document.getElementById('briefing').innerHTML=bf.map(b=>{
-  if(b.error)return `<div class="card">${b.market}: ${esc(b.error)}</div>`;
-  const r=b.recommendation;
-  const verdict=r?`<b style="color:#4ade80">${esc(r.symbol)}</b> ${esc(r.direction)} p_up=${r.p_up} exp_ret=${r.expected_return}`
-   :`<b style="color:#facc15">NO_RECOMMENDATION</b> <span class="muted">${esc((b.why||[])[0]||'')}</span>`;
-  return `<div class="card"><b>${b.market}</b> ${b.as_of} ${verdict}
-   <div class="muted">screened ${b.screened} · qualified ${b.n_qualified} · regime ${esc(b.regime||'')}</div>
-   ${(b.near_misses||[]).slice(0,3).map(n=>`<div class="muted">near-miss ${esc(n.symbol)} ${esc(n.direction)} p=${n.p_up} ✗ ${esc((n.failed_gates||[]).join(','))}</div>`).join('')}</div>`;
- }).join(' ');
- const u=await j('/api/universe');
- document.getElementById('universe').innerHTML='<table><tr><th>Country</th><th>Exchange</th><th>Status</th><th>Count</th></tr>'+
-  (u.coverage||[]).map(x=>`<tr><td>${x.country}</td><td>${esc(x.exchange)}</td><td>${x.status}</td><td>${x.count}</td></tr>`).join('')+'</table>';
- const sc=await j('/api/scores?limit=15');
- document.getElementById('scores').innerHTML='<table><tr><th>Symbol</th><th>Mkt</th><th>Score</th><th>State</th><th>Regime</th></tr>'+
-  sc.map(x=>`<tr><td>${esc(x.symbol)}</td><td>${x.country}</td><td class="score">${x.score}</td><td class="state-${x.state}">${x.state}</td><td>${esc(x.regime)}</td></tr>`).join('')+'</table>';
- const ev=await j('/api/events?limit=15&min_materiality=0.4');
- document.getElementById('events').innerHTML='<table><tr><th>Type</th><th>Headline</th><th>Mkt</th><th>Mat</th><th>Conf</th></tr>'+
-  ev.map(x=>`<tr><td>${x.type}</td><td>${esc(x.headline).slice(0,120)}</td><td>${x.country||''}</td><td>${x.materiality}</td><td>${x.confidence}</td></tr>`).join('')+'</table>';
- const rg=await j('/api/regime');
- document.getElementById('regime').innerHTML='<table><tr><th>Mkt</th><th>Date</th><th>Regime</th><th>Conf</th></tr>'+
-  rg.slice(0,8).map(x=>`<tr><td>${x.market}</td><td>${x.as_of}</td><td>${x.regime}</td><td>${x.confidence}</td></tr>`).join('')+'</table>';
- const pr=await j('/api/predictions?limit=15');
- document.getElementById('preds').innerHTML='<table><tr><th>Symbol</th><th>Mkt</th><th>Model</th><th>Horizon</th><th>ExpRet</th><th>Status</th><th>Actual</th></tr>'+
-  pr.map(x=>`<tr><td>${esc(x.symbol)}</td><td>${x.country}</td><td>${esc(x.model)}</td><td>${x.horizon}</td><td>${x.expected_return??''}</td><td>${x.status}</td><td>${x.actual_return??''}</td></tr>`).join('')+'</table>';
- const dc=await j('/api/documents?limit=15');
- document.getElementById('docs').innerHTML='<table><tr><th>Kind</th><th>Title</th><th>Source</th><th>Retrieved</th></tr>'+
-  dc.map(x=>`<tr><td>${x.kind}</td><td><a href="${esc(x.url)}" style="color:#7dd3fc">${esc(x.title).slice(0,90)}</a></td><td>${esc(x.source)}</td><td>${x.retrieved_at.slice(0,10)}</td></tr>`).join('')+'</table>';
- const al=await j('/api/alerts?unacknowledged_only=true&limit=15');
- document.getElementById('alerts').innerHTML='<table><tr><th>Severity</th><th>Kind</th><th>Title</th><th>Time</th></tr>'+
-  al.map(x=>`<tr><td>${x.severity}</td><td>${x.kind}</td><td>${esc(x.title).slice(0,100)}</td><td>${x.created_at}</td></tr>`).join('')+'</table>';
- const st=await j('/api/strategies');
- document.getElementById('strategies').innerHTML=
-  `<div class="card">total ${st.total} (${st.screener} screener / ${st.apex_native} apex)</div>
-   <div class="card">validated ${st.validated}</div>`+
-  '<table><tr><th>Strategy</th><th>Family</th><th>Source</th><th>Validation</th></tr>'+
-  (st.strategies||[]).slice(0,20).map(x=>`<tr><td>${esc(x.strategy_id)}</td><td>${esc(x.family)}</td><td class="muted">${esc(x.source)}</td><td>${esc(x.validation)}</td></tr>`).join('')+'</table>';
- const ex=await j('/api/experiments?limit=10').catch(()=>[]);
- document.getElementById('experiments').innerHTML='<table><tr><th>TS</th><th>Subject</th><th>Gate</th><th>Variants</th><th>Conclusion</th></tr>'+
-  (ex||[]).map(x=>`<tr><td>${(x.ts||'').slice(0,10)}</td><td>${esc(x.subject)}</td><td>${esc(x.gate)}</td><td>${x.variants_tried}</td><td class="muted">${esc((x.conclusion||'').slice(0,80))}</td></tr>`).join('')+'</table>';
- const mm=await j('/api/ml/models').catch(()=>({capabilities:{},registry:[]}));
- const caps=mm.capabilities||{};
- document.getElementById('mlmodels').innerHTML=
-  Object.entries(caps).map(([k,v])=>`<div class="card">${k}: ${v}</div>`).join('')+
-  '<table><tr><th>Model</th><th>Task</th><th>Status</th><th>Test acc/AUC</th></tr>'+
-  (mm.registry||[]).slice(0,10).map(x=>`<tr><td>${esc(x.model_name)}</td><td>${esc(x.task)}</td><td>${esc(x.status)}</td><td>${x.results?.test?.accuracy??''} / ${x.results?.test?.auc??''}</td></tr>`).join('')+'</table>';
- const kb=await j('/api/kb').catch(()=>({resources:[]}));
- document.getElementById('kb').innerHTML='<table><tr><th>Resource</th><th>Author</th><th>Status</th></tr>'+
-  (kb.resources||[]).slice(0,15).map(x=>`<tr><td>${esc(x.title)}</td><td>${esc(x.author||'')}</td><td class="muted">${esc((x.status||'').slice(0,90))}</td></tr>`).join('')+'</table>';
-})();
-
-// --- investigations (global helpers for onclick handlers) ---
-async function refreshInvTable(){
- const inv=await j('/api/investigations?limit=20').catch(()=>[]);
- const el=document.getElementById('invtable');
- if(!el)return;
- el.innerHTML='<table><tr><th>Query</th><th>Kind</th><th>Status</th><th>Done</th><th>Elapsed</th><th>Created</th><th></th></tr>'+
-  (inv||[]).map(x=>`<tr><td>${esc(x.query)}</td><td>${x.kind}</td><td>${x.status}</td><td>${x.n_completed}/${x.n_tasks}</td><td>${x.elapsed_s??''}s</td><td>${(x.created_at||'').slice(0,16)}</td><td><a href="#" onclick="viewInv('${x.investigation_id}');return false">view</a></td></tr>`).join('')+'</table>';
-}
-async function runInv(){
- const q=(document.getElementById('invq').value||'').trim();
- const msg=document.getElementById('invmsg');
- if(!q){msg.textContent='query required';return}
- msg.textContent='running…';
- try{
-  const r=await fetch('/api/investigations',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({query:q,kind:document.getElementById('invk').value,market:'IN'})});
-  const d=await r.json();
-  if(!r.ok){msg.textContent='error: '+(d.detail||r.status);return}
-  msg.textContent=`${d.investigation_id} [${d.status}] ${d.n_tasks} tasks`;
-  await viewInv(d.investigation_id);
-  await refreshInvTable();
- }catch(e){msg.textContent='request failed: '+e}
-}
-async function loadCompany(){
- const sym=(document.getElementById('cqsym').value||'').trim().toUpperCase();
- const el=document.getElementById('company');
- const msg=document.getElementById('cqmsg');
- if(!sym){msg.textContent='symbol required';return}
- msg.textContent='loading…';
- el.innerHTML='';
- try{
-  const [own,ins,est]=await Promise.all([
-   j(`/api/intelligence/ownership/${sym}?market=IN`).catch(()=>null),
-   j(`/api/intelligence/insider/${sym}?market=IN`).catch(()=>null),
-   j(`/api/intelligence/event-stats/${sym}?market=IN&recent_days=30`).catch(()=>null)]);
-  let html='';
-  const snap=own&&own.latest;
-  if(snap){
-   html+=`<div class="card"><b>${esc(sym)}</b> ownership @ ${esc(snap.pattern_date)}<div class="muted">promoter ${snap.promoter_pct}% · pledged ${snap.promoter_pledged_pct??'—'}% · FII ${snap.fii_pct??'—'}% · DII ${snap.dii_pct??'—'}% <i>${esc(snap.as_of_note||'')}</i></div></div>`;
-  }else{html+=`<div class="card"><b>${esc(sym)}</b> <span class="muted">no ownership snapshot</span></div>`}
-  const evs=(ins&&ins.events)||[];
-  const pld=(ins&&ins.pledges)||[];
-  html+=`<div class="card">insider/pledge: ${evs.length} events (last 365d) · ${pld.length} pledge snapshots
-   <table><tr><th>Type</th><th>Headline</th><th>Date</th><th>Mat</th></tr>`+
-   evs.slice(0,8).map(e=>`<tr><td>${esc(e.type)}</td><td>${esc(e.headline).slice(0,100)}</td><td>${(e.event_date||'').slice(0,10)}</td><td>${e.materiality}</td></tr>`).join('')+'</table></div>';
-  if(est&&est.n_recent){
-   html+=`<div class="card">recent events (30d): ${est.n_recent}`+
-    Object.entries(est.recent||{}).map(([t,v])=>`<div class="muted">${esc(t)} ×${v.length}</div>`).join('')+'</div>';
-  }
-  const meas=est&&(est.measured||{});
-  const mkeys=Object.keys(meas);
-  if(mkeys.length){
-   html+=`<div class="card">measured type effects:`+
-    mkeys.map(t=>{const m=meas[t];return `<div class="muted">${esc(t)}: CAR ${m.mean_car_post??'—'} t=${m.t_stat??'—'} n=${m.n_evaluated} ${m.usable?'(usable)':'(thin)'}</div>`}).join('')+'</div>';
-  }
-  el.innerHTML=html||'<span class="muted">no intelligence data</span>';
-  msg.textContent='';
- }catch(e){el.innerHTML='<span class="muted">load failed</span>';msg.textContent=String(e).slice(0,80)}
-}
-async function viewInv(id){
- const d=await j('/api/investigations/'+id).catch(()=>null);
- const el=document.getElementById('invdetail');
- if(!d){el.innerHTML='<span class="muted">not found</span>';return}
- const f=(d.result&&d.result.findings)||[];
- const lim=(d.result&&d.result.limitations)||[];
- el.innerHTML=`<div class="card"><b>${esc(d.query)}</b> [${d.status}] ${d.n_completed}/${d.n_tasks} tasks · ${d.elapsed_s??''}s
-  <div class="muted">${f.map(x=>`${x.ok?'✓':'✗'} ${esc(x.capability)}: ${esc(x.summary||x.error||'')}`).join('<br>')}</div>
-  ${lim.length?`<div class="muted">limits: ${lim.slice(0,4).map(esc).join(' · ')}</div>`:''}</div>`;
-}
-</script></body></html>"""

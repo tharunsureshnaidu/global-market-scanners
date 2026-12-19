@@ -138,14 +138,24 @@ _FOLLOWUPS: list[dict[str, Any]] = [
 
 
 def _resolve_symbol_query(query: str, market: str) -> str | None:
-    """Best-effort symbol extraction: uppercase token that resolves."""
+    """Best-effort symbol extraction: exact/name match first, then tokens."""
     import re
-    from apex.intelligence.entities import resolve_symbol
-    for tok in re.findall(r"[A-Za-z][A-Za-z0-9&\-]{1,20}", query):
+    from apex.intelligence.entities import resolve_name, resolve_symbol
+
+    q = (query or "").strip()
+    if len(q.split()) >= 2:
+        nm = resolve_name(q, market)
+        if nm is not None:
+            return nm.symbol
+    for tok in re.findall(r"[A-Za-z][A-Za-z0-9&\-]{1,20}", q):
         t = tok.upper()
         for cand in (t, f"{t}.NS", f"{t}.BO"):
             if resolve_symbol(cand, market) is not None:
                 return t
+    if q:
+        nm = resolve_name(q, market)
+        if nm is not None:
+            return nm.symbol
     return None
 
 

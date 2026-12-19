@@ -64,8 +64,9 @@ def task_c_outperform(
     stock_fwd = forward_returns(close_panel, _hz(horizon))
     bench_fwd = bench_close.shift(-_hz(horizon)) / bench_close - 1.0
     # align benchmark fwd to stock panel dates
-    bench_aligned = bench_fwd.reindex(stock_fwd.index).ffill()
+    bench_aligned = bench_fwd.reindex(stock_fwd.index)
     out = stock_fwd.gt(bench_aligned, axis=0).astype(float)
+    out = out.where(stock_fwd.notna()).where(bench_aligned.notna(), axis=0)
     long = out.stack().rename("y")
     long.index.names = ["date", "symbol"]
     long = long.dropna()

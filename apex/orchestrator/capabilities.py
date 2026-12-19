@@ -152,7 +152,12 @@ def _recent_events(inputs: dict) -> CapabilityResult:
 
 
 def _ownership(inputs: dict) -> CapabilityResult:
-    from apex.intelligence.ownership import latest_ownership
+    import os
+    from apex.intelligence.ownership import (
+        latest_ownership,
+        record_shareholding,
+        record_shareholding_detail,
+    )
     cid = "ownership.latest"
     sym = (inputs.get("symbol") or "").upper()
     mkt = (inputs.get("market") or "IN").upper()
@@ -160,6 +165,13 @@ def _ownership(inputs: dict) -> CapabilityResult:
         return CapabilityResult(cid, False, error="symbol required")
     base = sym.split(".")[0]
     data = latest_ownership(base, market=mkt)
+    if data is None and mkt == "IN" and not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            record_shareholding(base, market=mkt)
+            record_shareholding_detail(base, market=mkt)
+            data = latest_ownership(base, market=mkt)
+        except Exception:  # noqa: BLE001
+            pass
     if data is None:
         return CapabilityResult(
             cid, True, output={"symbol": base, "snapshot": None},
@@ -193,6 +205,8 @@ def _intel_summary(inputs: dict) -> CapabilityResult:
 
 
 def _price_stats(inputs: dict) -> CapabilityResult:
+    import os
+    from datetime import date
     import pandas as pd
     from apex.analysis import prices as price_store
     cid = "prices.summary"
@@ -220,10 +234,22 @@ def _price_stats(inputs: dict) -> CapabilityResult:
         if cand not in candidates:
             candidates.append(cand)
     df = pd.DataFrame()
+    used_cand = candidates[0]
     for cand in candidates:
         df = price_store.load(mkt, cand)
         if df is not None and not df.empty:
+            used_cand = cand
             break
+    live = None
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        stale = df.empty or (
+            date.today() - pd.to_datetime(df["date"].iloc[-1]).date()
+        ).days >= 1
+        if stale:
+            fresh = price_store.ensure_fresh(mkt, used_cand, min_bars=250, max_stale_days=1)
+            if not fresh.empty:
+                df = fresh
+        live = price_store.live_quote(used_cand)
     if df is None or df.empty:
         return CapabilityResult(
             cid, True, output={"symbol": sym, "bars": 0},
@@ -249,6 +275,8 @@ def _price_stats(inputs: dict) -> CapabilityResult:
     if vol is not None:
         out["dollar_vol_20d"] = float(
             (close * vol).tail(20).median())
+    if live is not None:
+        out["live_quote"] = live
     return CapabilityResult(
         cid, True, output=out,
         evidence=[{"kind": "price_store", "bars": int(len(df))}],
@@ -256,26 +284,43 @@ def _price_stats(inputs: dict) -> CapabilityResult:
 
 
 def _fundamentals(inputs: dict) -> CapabilityResult:
+    import os
     from sqlalchemy import select
     from apex.db import SessionLocal
     from apex.models import FundamentalSnapshot, Security
     cid = "fundamentals.snapshot"
     sym = (inputs.get("symbol") or "").upper()
+    mkt = (inputs.get("market") or "IN").upper()
     if not sym:
         return CapabilityResult(cid, False, error="symbol required")
+    base = sym.split(".")[0]
     with SessionLocal() as s:
         sec = s.execute(select(Security).where(
-            Security.symbol.like(f"{sym.split('.')[0]}%"))).scalars().first()
+            Security.country == mkt,
+            Security.symbol == base)).scalars().first()
+        if sec is None:
+            sec = s.execute(select(Security).where(
+                Security.symbol.like(f"{base}%"))).scalars().first()
         if sec is None:
             return CapabilityResult(
                 cid, True, output={"symbol": sym, "snapshot": None},
-                limitations=["security not found or no fundamentals — "
-                             "IN fundamentals are not yet sourced"])
+                limitations=["security not found or no fundamentals"])
         snap = s.execute(select(FundamentalSnapshot).where(
             FundamentalSnapshot.security_id == sec.security_id)
             .order_by(FundamentalSnapshot.period_end.desc(),
                       FundamentalSnapshot.filed_at.desc().nullslast())
             .limit(1)).scalar_one_or_none()
+        if snap is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from apex.analysis import fundamentals as fund_mod
+                fund_mod.snapshot_security(sec)
+                snap = s.execute(select(FundamentalSnapshot).where(
+                    FundamentalSnapshot.security_id == sec.security_id)
+                    .order_by(FundamentalSnapshot.period_end.desc(),
+                              FundamentalSnapshot.filed_at.desc().nullslast())
+                    .limit(1)).scalar_one_or_none()
+            except Exception:  # noqa: BLE001
+                pass
     if snap is None:
         return CapabilityResult(
             cid, True, output={"symbol": sec.symbol, "snapshot": None},

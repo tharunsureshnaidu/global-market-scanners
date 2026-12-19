@@ -31,7 +31,7 @@ class BriefingConfig:
     # economic: expected return must clear round-trip cost
     min_expected_net: float = 0.003       # ~30bps floor, IN-calibrated
     # risk gates
-    max_expected_vol: float = 0.60        # annualized vol cap
+    max_expected_vol: float = 0.60        # horizon return dispersion cap
     max_es_q05: float = -0.20             # worst-tail quantile floor
     max_member_spread: float = 0.45
     min_members: int = 2
@@ -47,11 +47,12 @@ class BriefingConfig:
 
 def _net_expected(row: dict[str, Any]) -> float | None:
     e = row.get("expected_return")
-    return float(e) if e is not None else None
+    return float(e) - row.get("round_trip_cost", 0.0) if e is not None else None
 
 
 def qualify_row(row: dict[str, Any], cfg: BriefingConfig,
-                *, dollar_vol: float | None = None) -> dict[str, Any]:
+                *, dollar_vol: float | None = None,
+                require_liquidity: bool = False) -> dict[str, Any]:
     """Run every gate on one decision row -> {passed, failures, detail}."""
     failures: list[dict[str, str]] = []
 
@@ -72,17 +73,19 @@ def qualify_row(row: dict[str, Any], cfg: BriefingConfig,
         fail("disagreement",
              f"spread={row.get('member_spread')} > {cfg.max_member_spread}")
     # G4 calibrated probability
-    p_up = row.get("p_up")
+    p_up = row.get("p_outperform")
+    if p_up is None:
+        p_up = row.get("p_up")
     if p_up is None or p_up < cfg.min_p_up:
         fail("probability",
-             f"p_up={p_up} < {cfg.min_p_up}" if p_up is not None
-             else "p_up missing")
+             f"P(outperform)={p_up} < {cfg.min_p_up}" if p_up is not None
+             else "P(outperform) missing")
     # G5 net expected return after costs
     net = _net_expected(row)
     if net is None or net < cfg.min_expected_net:
         fail("economics",
-             f"expected_return={net} < {cfg.min_expected_net}"
-             if net is not None else "expected_return missing")
+             f"estimated net return={net:.4f} below {cfg.min_expected_net:.4f}"
+             if net is not None else "expected return missing")
     # G6 volatility cap — missing estimate cannot verify the gate
     vol = row.get("expected_volatility")
     if vol is None:
@@ -106,8 +109,10 @@ def qualify_row(row: dict[str, Any], cfg: BriefingConfig,
         fail("confidence", "confidence missing")
     elif conf < cfg.min_confidence:
         fail("confidence", f"confidence={conf} < {cfg.min_confidence}")
-    # G9 liquidity (only evaluated when caller supplies the measure)
-    if dollar_vol is not None and dollar_vol < cfg.min_dollar_vol:
+    # Missing volume must not clear the enabled liquidity gate.
+    if require_liquidity and dollar_vol is None:
+        fail("liquidity", "recent traded value unavailable")
+    elif dollar_vol is not None and dollar_vol < cfg.min_dollar_vol:
         fail("liquidity",
              f"dollar_vol={dollar_vol:.0f} < {cfg.min_dollar_vol:.0f}")
     # G10 regime blocklist
@@ -191,7 +196,12 @@ def build_briefing(
     """
     cfg = cfg or BriefingConfig(horizon=decisions_out.get("horizon", "20d"))
     country = "IN" if market.lower() in {"india", "in"} else "US"
-    rows = decisions_out.get("decisions") or []
+    from apex.research.decisions import _neutral_band_for
+
+    # The modeled return is gross. Apply the same market cost proxy used by
+    # direction classification before treating a candidate as investable.
+    cost = _neutral_band_for(country, 0)
+    rows = [{**r, "round_trip_cost": cost} for r in decisions_out.get("decisions") or []]
     screened = len(rows)
 
     # liquidity only for rows that survive the cheap gates first
@@ -209,7 +219,8 @@ def build_briefing(
     qualified: list[dict[str, Any]] = []
     for r in rows:
         dv = dv_map.get(r.get("symbol"))
-        res = qualify_row(r, cfg, dollar_vol=dv)
+        res = qualify_row(r, cfg, dollar_vol=dv,
+                          require_liquidity=liquidity and r.get("direction") == "UP")
         for f in res["failures"]:
             g = f["gate"]
             funnel.setdefault(g, {"pass": 0, "fail": 0})
@@ -231,19 +242,28 @@ def build_briefing(
         if any(q["symbol"] == r["symbol"] for q in qualified):
             continue
         res = qualify_row(r, cfg,
-                          dollar_vol=dv_map.get(r.get("symbol")))
+                          dollar_vol=dv_map.get(r.get("symbol")),
+                          require_liquidity=liquidity and r.get("direction") == "UP")
         near_misses.append({
             "symbol": r["symbol"], "direction": r["direction"],
             "p_up": r.get("p_up"),
-            "failed_gates": [f["gate"] for f in res["failures"]]})
+            "failed_gates": [f["gate"] for f in res["failures"]],
+            "gate_details": res["failures"]})
 
     regime = decisions_out.get("regime")
+    feature_dates = {
+        value for row in rows
+        for value in (row.get("evidence") or {}).get("forecast_inputs", {}).values()
+        if value
+    }
+    feature_date = next(iter(feature_dates)) if len(feature_dates) == 1 else None
     base = {
         "market": country, "horizon": cfg.horizon,
-        "as_of": (rows[0].get("as_of") if rows else None),
+        "as_of": feature_date or (rows[0].get("as_of") if rows and not feature_dates else None),
         "generated_at": __import__("pandas").Timestamp.now().isoformat(),
         "regime": regime,
         "screened": screened,
+        "round_trip_cost_assumption": cost,
         "gate_funnel": funnel,
         "n_qualified": len(qualified),
         "near_misses": near_misses[:3],
@@ -273,7 +293,8 @@ def build_briefing(
             counts: dict[str, int] = {}
             for r in decided:
                 res = qualify_row(r, cfg,
-                                  dollar_vol=dv_map.get(r.get("symbol")))
+                                  dollar_vol=dv_map.get(r.get("symbol")),
+                          require_liquidity=liquidity and r.get("direction") == "UP")
                 for f in res["failures"]:
                     counts[f["gate"]] = counts.get(f["gate"], 0) + 1
             reasons = [f"{g}: {n} candidates failed"
@@ -295,6 +316,9 @@ def build_briefing(
                 "p_outperform": pick.get("p_outperform"),
                 "p_underperform": pick.get("p_underperform"),
                 "expected_return": pick.get("expected_return"),
+                "expected_net_return": _net_expected(pick),
+                "round_trip_cost_assumption": cost,
+                "direction_reason": pick.get("direction_reason"),
                 "expected_excess_return":
                     pick.get("expected_excess_return"),
                 "expected_volatility": pick.get("expected_volatility"),

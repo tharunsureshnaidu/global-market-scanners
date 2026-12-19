@@ -48,8 +48,21 @@ def init_db_cmd() -> None:
 def run_cmd(workers: str, tick: int | None) -> None:
     """Start the scheduler with all (or selected) workers."""
     from apex.config import SETTINGS
-    from apex.scheduler import Scheduler, build_default_workers
+    from apex.db import init_db
+    from apex.scheduler import (
+        Scheduler,
+        acquire_scheduler_lock,
+        build_default_workers,
+        release_scheduler_lock,
+        scheduler_lock_pid,
+    )
 
+    init_db()
+    if not acquire_scheduler_lock():
+        click.echo(
+            f"scheduler already running (pid {scheduler_lock_pid()}); exiting"
+        )
+        return
     all_workers = build_default_workers()
     if workers:
         wanted = {w.strip() for w in workers.split(",") if w.strip()}
@@ -60,6 +73,8 @@ def run_cmd(workers: str, tick: int | None) -> None:
         sched.run_forever()
     except KeyboardInterrupt:
         sched.stop()
+    finally:
+        release_scheduler_lock()
 
 
 @cli.command("worker")

@@ -343,5 +343,52 @@ def fiidii_latest() -> dict[str, Any] | None:
     return res.data[0] if isinstance(res.data, list) else res.data
 
 
-__all__ = ["record_shareholding", "latest_ownership",
+def record_us_ownership(symbol: str, info: dict[str, Any] | None = None,
+                        *, market: str = "US") -> dict[str, Any]:
+    """Persist US insider/institutional % snapshot from yfinance info."""
+    if not info:
+        try:
+            import yfinance as yf
+            info = yf.Ticker(symbol.upper()).info or {}
+        except Exception as exc:  # noqa: BLE001
+            return {"symbol": symbol, "error": str(exc)[:120]}
+    ins_frac = info.get("heldPercentInsiders")
+    inst_frac = info.get("heldPercentInstitutions")
+    if ins_frac is None and inst_frac is None:
+        return {"symbol": symbol, "snapshots": 0}
+    init_db()
+    qd = date.today()
+    ins_pct = round(float(ins_frac) * 100.0, 2) if ins_frac is not None else None
+    inst_pct = round(float(inst_frac) * 100.0, 2) if inst_frac is not None else None
+    pub_pct = (
+        round(max(0.0, 100.0 - (ins_pct or 0.0) - (inst_pct or 0.0)), 2)
+        if (ins_pct is not None or inst_pct is not None) else None
+    )
+    with SessionLocal() as s:
+        snap = s.execute(select(OwnershipSnapshot).where(
+            OwnershipSnapshot.market == market.upper(),
+            OwnershipSnapshot.symbol == symbol.upper(),
+            OwnershipSnapshot.pattern_date == qd,
+        )).scalar_one_or_none()
+        if snap is None:
+            snap = OwnershipSnapshot(
+                market=market.upper(), symbol=symbol.upper(), pattern_date=qd,
+                promoter_pct=ins_pct, fii_pct=inst_pct, public_pct=pub_pct,
+                source="yfinance.holders",
+                raw={"heldPercentInsiders": ins_frac,
+                     "heldPercentInstitutions": inst_frac,
+                     "note": "US insider=promoter_pct, institutional=fii_pct"},
+            )
+            s.add(snap)
+            s.commit()
+            return {"symbol": symbol, "snapshots": 1}
+        snap.promoter_pct = ins_pct
+        snap.fii_pct = inst_pct
+        snap.public_pct = pub_pct
+        s.commit()
+        return {"symbol": symbol, "snapshots": 0}
+
+
+__all__ = ["record_shareholding", "record_shareholding_detail",
+           "record_us_ownership", "latest_ownership",
            "ownership_change_events", "ingest_deals", "fiidii_latest"]

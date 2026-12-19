@@ -81,12 +81,20 @@ def _notify(title: str, body: str, priority: str = "default") -> None:
 class AlertWorker(Worker):
     name = "alert_engine"
     description = "Material events, setups, regime shifts -> alerts"
-    schedule = Schedule(kind="interval", seconds=900)
+    schedule = Schedule(kind="interval", seconds=300)
 
     def run(self) -> None:
         created = 0
-        cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        cutoff = now - timedelta(hours=2)
+        dedupe_since = now - timedelta(hours=24)
         with SessionLocal() as s:
+            existing_keys = {
+                (a.kind, a.security_id, a.title)
+                for a in s.execute(
+                    select(Alert).where(Alert.created_at >= dedupe_since)
+                ).scalars().all()
+            }
             # 1) Material events on resolved securities
             evs = s.execute(
                 select(Event, EventSecurity, Security)
@@ -101,12 +109,17 @@ class AlertWorker(Worker):
                 if key in seen:
                     continue
                 seen.add(key)
+                title = f"{sec.symbol}: {ev.headline[:200]}"
+                akey = ("material_event", sec.security_id, title)
+                if akey in existing_keys:
+                    continue
+                existing_keys.add(akey)
                 sev = (AlertSeverity.CRITICAL if ev.materiality >= 0.85
                        else AlertSeverity.ACTION)
                 s.add(Alert(
                     kind="material_event", severity=sev,
                     security_id=sec.security_id,
-                    title=f"{sec.symbol}: {ev.headline[:200]}",
+                    title=title,
                     payload={
                         "event_type": ev.event_type.value,
                         "materiality": ev.materiality,
@@ -130,10 +143,15 @@ class AlertWorker(Worker):
                 .where(SignalScore.opportunity_score >= CONFIRMED_SCORE)
             ).all()
             for sc, sec in scores:
+                title = f"{sec.symbol}: setup score {sc.opportunity_score}"
+                akey = ("confirmed_setup", sec.security_id, title)
+                if akey in existing_keys:
+                    continue
+                existing_keys.add(akey)
                 s.add(Alert(
                     kind="confirmed_setup", severity=AlertSeverity.WATCH,
                     security_id=sec.security_id,
-                    title=f"{sec.symbol}: setup score {sc.opportunity_score}",
+                    title=title,
                     payload={
                         "score": sc.opportunity_score,
                         "state": sc.state.value,
@@ -144,8 +162,29 @@ class AlertWorker(Worker):
                 ))
                 created += 1
 
-            s.commit()
+            # 2b) Public-disclosure insider clusters (key moments)
+            try:
+                from apex.intelligence.surveillance import scan_key_moments
+                surv = scan_key_moments(days=7, limit=15)
+                for cl in surv.get("insider_clusters", []):
+                    title = f"{cl['symbol']} insider cluster ({cl['count']} filings): {cl['latest_headline'][:140]}"
+                    akey = ("insider_cluster", cl["security_id"], title)
+                    if akey in existing_keys:
+                        continue
+                    existing_keys.add(akey)
+                    s.add(Alert(
+                        kind="insider_cluster",
+                        severity=AlertSeverity.ACTION,
+                        security_id=cl["security_id"],
+                        title=title[:300],
+                        payload=cl,
+                    ))
+                    created += 1
+            except Exception:  # noqa: BLE001
+                pass
 
+            s.commit()
+
         # 3) Regime shift detection (compare latest two records per market)
         try:
             with SessionLocal() as s:

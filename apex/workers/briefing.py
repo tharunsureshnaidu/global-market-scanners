@@ -8,8 +8,11 @@ to once-daily market_open schedules, never interval-driven.
 from __future__ import annotations
 
 import os
+import threading
 
 from apex.workers.base import Schedule, Worker
+
+_BRIEFING_LOCK = threading.Lock()
 
 
 def _env_int(name: str, default: int) -> int:
@@ -17,6 +20,15 @@ def _env_int(name: str, default: int) -> int:
         return int(os.environ.get(name, default))
     except (TypeError, ValueError):
         return default
+
+
+def _env_models() -> list[str]:
+    raw = os.environ.get("APEX_BRIEFING_MODELS", "").strip()
+    if raw:
+        return [m.strip() for m in raw.split(",") if m.strip()]
+    # Four distinct inductive-bias families (linear, hist GBDT, LightGBM, RF);
+    # keeps autonomous CPU briefings ~1-2 min while xgb/catboost remain opt-in.
+    return ["logistic_reg", "hgb_clf", "lgbm_clf", "rf_clf"]
 
 
 class MorningBriefingWorker(Worker):
@@ -31,18 +43,66 @@ class MorningBriefingWorker(Worker):
                         tz="Asia/Kolkata", market="IN")
 
     def run(self) -> None:
-        from apex.research import briefing
+        from sqlalchemy import desc, select
 
-        cfg = briefing.BriefingConfig(horizon=self.horizon)
-        out = briefing.run_morning(
-            self.market, horizon=self.horizon,
-            limit=_env_int("APEX_BRIEFING_LIMIT", 40),
-            persist=True, cfg=cfg)
-        verdict = out.get("verdict", out.get("error", "error"))
-        self.logger.info("briefing_done", market=self.market,
-                         verdict=verdict,
-                         screened=out.get("screened"),
-                         n_qualified=out.get("n_qualified"))
+        from apex.db import SessionLocal
+        from apex.models import Security, SignalScore, WatchlistItem
+        from apex.research import briefing, verdict as verdict_mod
+
+        with _BRIEFING_LOCK:
+            cfg = briefing.BriefingConfig(horizon=self.horizon)
+            out = briefing.run_morning(
+                self.market,
+                horizon=self.horizon,
+                models=_env_models(),
+                limit=_env_int("APEX_BRIEFING_LIMIT", 20),
+                n_splits=_env_int("APEX_BRIEFING_SPLITS", 2),
+                persist=True,
+                cfg=cfg,
+            )
+        if out.get("error"):
+            raise RuntimeError(str(out["error"]))
+        verdict = out.get("verdict", "unknown")
+        self.logger.info(
+            "briefing_done",
+            market=self.market,
+            verdict=verdict,
+            screened=out.get("screened"),
+            n_qualified=out.get("n_qualified"),
+        )
+        # Keep collective verdicts fresh for watched/top-scored symbols.
+        try:
+            with SessionLocal() as s:
+                syms = [
+                    r.symbol
+                    for r in s.execute(
+                        select(Security)
+                        .join(WatchlistItem, WatchlistItem.security_id == Security.security_id)
+                        .where(Security.country == self.market)
+                        .limit(5)
+                    ).scalars().all()
+                ]
+                if len(syms) < 5:
+                    for _, sec in s.execute(
+                        select(SignalScore, Security)
+                        .join(Security, SignalScore.security_id == Security.security_id)
+                        .where(Security.country == self.market)
+                        .order_by(desc(SignalScore.opportunity_score))
+                        .limit(5)
+                    ).all():
+                        if sec.symbol not in syms:
+                            syms.append(sec.symbol)
+            for sym in syms[:5]:
+                if self.stop_requested:
+                    break
+                try:
+                    verdict_mod.assess_security(
+                        sym, self.market, horizon="swing", persist=True
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
 
 
 class USMorningBriefingWorker(MorningBriefingWorker):

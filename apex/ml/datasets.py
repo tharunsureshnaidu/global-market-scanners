@@ -87,7 +87,7 @@ def benchmark_series(market: str,
     d = df.copy()
     d["date"] = pd.to_datetime(d["date"]).dt.tz_localize(None).dt.normalize()
     s = d.set_index("date")["close"]
-    return s.reindex(index, method="ffill")
+    return s.reindex(index)
 
 
 def build_dataset(
@@ -156,7 +156,11 @@ def build_dataset(
     feat_idx = feat_panel.set_index(["date", "symbol"])
     cols = feature_subset or [c for c in feat_mod.ALL_FEATURES
                               if c in feat_idx.columns]
-    X = feat_idx[cols]
+    all_features = feat_idx[cols]
+    latest_date = panel_close.index.max()
+    latest = all_features.loc[all_features.index.get_level_values("date") == latest_date]
+    latest = latest.loc[latest.notna().mean(axis=1) >= 0.5]
+    X = all_features
     y = labels["y"]
     common = X.index.intersection(y.index)
     X, y = X.loc[common], y.loc[common]
@@ -166,24 +170,31 @@ def build_dataset(
     X, y = X.loc[valid_y], y.loc[valid_y]
     keep = X.notna().mean(axis=1) >= 0.5
     X, y = X.loc[keep], y.loc[keep]
-    # median-impute, then 0 for columns whose median is itself NaN
-    # (e.g. all-NaN fundamentals block) — estimators reject NaN input
-    X = X.fillna(X.median(numeric_only=True)).fillna(0.0)
+    if X.empty:
+        return {"error": "no complete training labels and feature rows"}
 
-    # ---- external feature families (macro/COT/news) — opt-in ---------
+    # Attach external inputs to both the training panel and the unlabeled
+    # inference rows using their own feature dates, then reuse training medians.
     ext_cols: list[str] = []
     if external:
         from apex.ml import external as ext_mod
-        Xr = X.reset_index()
-        Xr = ext_mod.attach_external(
-            Xr, market, **(external_opts or {}))
-        ext_cols = [c for c in ext_mod.EXTERNAL_FEATURES
-                    if c in Xr.columns]
-        # restore canonical row order (attach sorts by date internally),
-        # then impute external NaNs the same way as panel features —
-        # estimators downstream receive raw ndarrays, no second chance
-        X = Xr.set_index(["date", "symbol"]).loc[X.index]
-        X = X.fillna(X.median(numeric_only=True)).fillna(0.0)
+
+        features = pd.concat([X, latest[~latest.index.isin(X.index)]])
+        attached = ext_mod.attach_external(
+            features.reset_index(), market, **(external_opts or {}))
+        ext_cols = [c for c in ext_mod.EXTERNAL_FEATURES if c in attached.columns]
+        joined = attached.set_index(["date", "symbol"])
+        X = joined.loc[X.index]
+        latest = joined.loc[latest.index]
+    X = X.astype(float).replace([np.inf, -np.inf], np.nan)
+    fill = X.median().fillna(0.0)
+    X = X.fillna(fill)
+    latest = latest.reindex(columns=X.columns).astype(float)
+    latest = latest.replace([np.inf, -np.inf], np.nan).fillna(fill)
+    label_dates = pd.Series(panel_close.index, index=panel_close.index)
+    label_ends = label_dates.shift(-task_mod._hz(horizon)) if tkey in {
+        "A_rank", "B_return", "C_outperform", "D_downside"
+    } else None
 
     out: dict[str, Any] = {
         "task": tkey, "market": market.upper(),
@@ -193,12 +204,14 @@ def build_dataset(
         "feature_names": list(X.columns),
         "date_range": [str(X.index.get_level_values("date").min().date()),
                        str(X.index.get_level_values("date").max().date())],
-        "X": X.reset_index(), "y": y.reset_index(),
+        "X": X.reset_index(), "y": y.reset_index(), "X_latest": latest.reset_index(),
         "meta": {"universe_size": len(frames),
                  "benchmark": "^NSEI" if market.upper() == "IN" else "SPY",
                  "label_kind": task_mod.TASKS.get(
                      tkey, {}).get("kind", "unknown")},
     }
+    if label_ends is not None:
+        out["label_end"] = label_ends.reindex(X.index.get_level_values("date")).to_numpy()
     if "y_shortfall" in labels:
         ys = labels["y_shortfall"]
         common2 = X.index.intersection(ys.index)

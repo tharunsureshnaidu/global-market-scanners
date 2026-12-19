@@ -52,12 +52,16 @@ def _system_metrics() -> dict:
 def health_report() -> dict:
     """Full health snapshot for API/CLI."""
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    from apex.workers.registry import WORKERS
     with SessionLocal() as s:
         beats = s.execute(select(WorkerHeartbeat)).scalars().all()
         workers = []
         for b in beats:
             last = b.last_run_at
-            stale = last is None or (now - last) > STALE_AFTER
+            cls = WORKERS.get(b.worker)
+            kind = getattr(getattr(cls, "schedule", None), "kind", "interval")
+            limit = timedelta(days=8) if kind == "weekly" else STALE_AFTER
+            stale = last is None or (now - last) > limit
             workers.append({
                 "worker": b.worker,
                 "status": b.status.value,

@@ -76,18 +76,27 @@ Article:
 class OllamaWorker(Worker):
     name = "ollama_extraction"
     description = "LLM classification/event-extraction for relevant news"
-    schedule = Schedule(kind="interval", seconds=1800)
+    schedule = Schedule(kind="interval", seconds=300)
 
     def run(self) -> None:
         stats = {"llm_ok": 0, "llm_fail": 0, "fallback": 0,
                  "events": 0, "skipped": 0}
+        llm_small_ok = (
+            SETTINGS.ollama_enabled
+            and CLIENT.available()
+            and CLIENT.has_model(SETTINGS.ollama_model_small)
+        )
+        llm_large_ok = llm_small_ok and CLIENT.has_model(
+            SETTINGS.ollama_model_large
+        )
+        batch_limit = SETTINGS.llm_batch_size * 4 if llm_small_ok else 500
         with SessionLocal() as s:
             # Candidates: financial items not yet LLM-processed. The
             # deterministic classifier already ran; we refine the worthwhile.
             items = s.execute(
                 select(NewsItem)
                 .where(NewsItem.processed == False)  # noqa: E712
-                .limit(SETTINGS.llm_batch_size * 4)
+                .limit(batch_limit)
             ).scalars().all()
 
         deep_budget = DEEP_PER_RUN
@@ -101,7 +110,7 @@ class OllamaWorker(Worker):
 
             final_cls = cls
             model_version = None
-            if worth_llm and SETTINGS.ollama_enabled and CLIENT.available():
+            if worth_llm and llm_small_ok:
                 prompt = PROMPT_TEMPLATE.format(
                     publisher=item.publisher, title=item.title,
                     content=(item.content or "")[:6000],
@@ -138,8 +147,7 @@ class OllamaWorker(Worker):
                 if (
                     mat >= DEEP_MATERIALITY_FLOOR
                     and deep_budget > 0
-                    and SETTINGS.ollama_enabled
-                    and CLIENT.available()
+                    and llm_large_ok
                 ):
                     deep_budget -= 1
                     deep, dmeta = CLIENT.generate(

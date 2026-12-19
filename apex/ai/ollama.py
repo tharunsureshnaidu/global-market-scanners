@@ -27,26 +27,52 @@ class OllamaClient:
         self.base_url = (base_url or SETTINGS.ollama_url).rstrip("/")
         self.timeout = timeout
         self._available: bool | None = None
+        self._avail_ts: float = 0.0
+        self._models_cache: list[str] | None = None
+        self._models_ts: float = 0.0
 
     # -- health --------------------------------------------------------------
 
     def available(self) -> bool:
-        if self._available is not None:
+        now = time.time()
+        if self._available is not None and (now - self._avail_ts) < 60.0:
             return self._available
         try:
             r = requests.get(f"{self.base_url}/api/tags", timeout=5)
             self._available = r.status_code == 200
+            if self._available:
+                self._models_cache = [
+                    m["name"] for m in r.json().get("models", [])
+                ]
+                self._models_ts = now
         except Exception:  # noqa: BLE001
             self._available = False
+        self._avail_ts = now
         return self._available
 
     def models(self) -> list[str]:
+        now = time.time()
+        if self._models_cache is not None and (now - self._models_ts) < 60.0:
+            return self._models_cache
         try:
             r = requests.get(f"{self.base_url}/api/tags", timeout=10)
             r.raise_for_status()
-            return [m["name"] for m in r.json().get("models", [])]
+            self._models_cache = [m["name"] for m in r.json().get("models", [])]
+            self._models_ts = now
+            return self._models_cache
         except Exception:  # noqa: BLE001
             return []
+
+    def has_model(self, name: str) -> bool:
+        """True if ``name`` (or exact tag match) is installed in Ollama."""
+        installed = self.models()
+        if not installed:
+            return False
+        if name in installed:
+            return True
+        if ":" not in name:
+            return any(m.split(":")[0] == name for m in installed)
+        return False
 
     def ensure_model(self, name: str) -> bool:
         """Pull the model if missing (best-effort, can be slow)."""
@@ -83,6 +109,9 @@ class OllamaClient:
         meta: dict[str, Any] = {"model": model, "ok": False}
         if not self.available():
             meta["error"] = "ollama unavailable"
+            return None, meta
+        if not self.has_model(model):
+            meta["error"] = f"model {model} not installed"
             return None, meta
 
         payload: dict[str, Any] = {

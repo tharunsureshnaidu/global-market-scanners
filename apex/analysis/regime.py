@@ -81,7 +81,10 @@ def current_regime(market: str) -> dict[str, Any]:
     df = price_store.load(market, sym)
     if df.empty:
         df = price_store.fetch_yf(sym, period="2y")
-    return classify(market, df)
+    result = classify(market, df)
+    result["metrics"]["benchmark"] = sym
+    result["metrics"]["price_as_of"] = df["date"].iloc[-1].date().isoformat() if not df.empty else None
+    return result
 
 
 def record_regime(market: str, as_of: date | None = None) -> RegimeHistory:

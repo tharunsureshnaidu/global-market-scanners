@@ -30,37 +30,40 @@ from apex.workers.base import Schedule, Worker
 
 log = get_logger("apex.workers.news")
 
-UA = {"User-Agent": "APEX research workstation (local; contact: localhost)"}
-TIMEOUT = 30
+UA = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    )
+}
+TIMEOUT = 20
 
 # ---------------------------------------------------------------------------
-# Feed registry — free public RSS/Atom sources. Edit freely; each entry:
-# (name, url, market, tier_hint)
+# Feed registry — free public RSS/Atom sources. Edit freely.
 # ---------------------------------------------------------------------------
 
 FEEDS: list[dict[str, str]] = [
     # India — business press
     {"name": "economic-times-markets", "url": "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms", "market": "IN"},
+    {"name": "et-companies", "url": "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms", "market": "IN"},
     {"name": "livemint-markets", "url": "https://www.livemint.com/rss/markets", "market": "IN"},
-    {"name": "moneycontrol-markets", "url": "https://www.moneycontrol.com/rss/marketupdates.xml", "market": "IN"},
-    {"name": "business-standard-markets", "url": "https://www.business-standard.com/rss/markets-106.rss", "market": "IN"},
-    {"name": "businesstoday-markets", "url": "https://www.businesstoday.in/rss/markets-65", "market": "IN"},
     {"name": "livemint-companies", "url": "https://www.livemint.com/rss/companies", "market": "IN"},
-    {"name": "et-companies", "url": "https://economictimes.indiatimes.com/markets/rssfeeds/1977013401.cms", "market": "IN"},
+    {"name": "moneycontrol-markets", "url": "https://www.moneycontrol.com/rss/latestnews.xml", "market": "IN"},
+    {"name": "businesstoday-markets", "url": "https://www.businesstoday.in/rss/markets-65", "market": "IN"},
     # India — exchanges / regulators
-    {"name": "nse-announcements", "url": "https://nseindia.com/rss/corporateAnnouncements.xml", "market": "IN"},
-    {"name": "sebi-news", "url": "https://www.sebi.gov.in/sebiweb/other/OtherAction.do?doRecognised=yes&intmId=14", "market": "IN"},
+    {"name": "nse-announcements", "url": "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml", "market": "IN"},
+    {"name": "sebi-news", "url": "https://www.sebi.gov.in/sebirss.xml", "market": "IN"},
     # US — wires/press
-    {"name": "reuters-business", "url": "https://feeds.reuters.com/reuters/businessNews", "market": "US"},
-    {"name": "marketwatch-top", "url": "https://feeds.marketwatch.com/marketwatch/topstories/", "market": "US"},
+    {"name": "marketwatch-top", "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories", "market": "US"},
     {"name": "sec-press", "url": "https://www.sec.gov/news/pressreleases.rss", "market": "US"},
     {"name": "fed-press", "url": "https://www.federalreserve.gov/feeds/press_all.xml", "market": "US"},
     {"name": "cnbc-markets", "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html", "market": "US"},
-    {"name": "yahoo-markets", "url": "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=en-US", "market": "US"},
+    {"name": "rbi-press", "url": "https://rbi.org.in/pressreleases_rss.xml", "market": "IN"},
+    {"name": "cnbc-investing", "url": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839069", "market": "US"},
+    {"name": "google-us-mkts", "url": "https://news.google.com/rss/search?q=US+stocks+OR+earnings+when:1d&hl=en-US&gl=US&ceid=US:en", "market": "US"},
     {"name": "ft-markets", "url": "https://www.ft.com/rss/home", "market": "GLOBAL"},
     # Macro / cross-market
     {"name": "ecb-press", "url": "https://www.ecb.europa.eu/rss/press.html", "market": "GLOBAL"},
-    {"name": "worldbank-blogs", "url": "https://blogs.worldbank.org/en/feed", "market": "GLOBAL"},
 ]
 
 
@@ -97,8 +100,11 @@ def _strip_html(html: str) -> str:
 def parse_feed(xml_text: str) -> list[dict[str, Any]]:
     """Minimal RSS2/Atom parser -> list of item dicts."""
     items: list[dict[str, Any]] = []
+    cleaned = (xml_text or "").lstrip("\ufeff\u00ef\u00bb\u00bf\r\n\t ")
+    if not cleaned:
+        return items
     try:
-        root = ET.fromstring(xml_text.encode("utf-8", "ignore"))
+        root = ET.fromstring(cleaned.encode("utf-8", "ignore"))
     except ET.ParseError:
         return items
     ns = {"a": "http://www.w3.org/2005/Atom", "c": "http://purl.org/rss/1.0/modules/content/"}
@@ -152,6 +158,7 @@ def ingest_items(items: list[dict[str, Any]], *, feed: str, market: str,
                  tier: SourceTier | None = None) -> tuple[int, int]:
     """Persist new news items; returns (inserted, duplicates)."""
     inserted = dupes = 0
+    seen_hashes: set[str] = set()
     with SessionLocal() as s:
         for it in items:
             title = (it.get("title") or "").strip()
@@ -160,12 +167,17 @@ def ingest_items(items: list[dict[str, Any]], *, feed: str, market: str,
             if not title:
                 continue
             chash = _hash(f"{title}|{link}|{desc[:500]}")
+            if chash in seen_hashes:
+                dupes += 1
+                continue
             exists = s.query(NewsItem).filter(
                 NewsItem.content_hash == chash
             ).first()
             if exists:
+                seen_hashes.add(chash)
                 dupes += 1
                 continue
+            seen_hashes.add(chash)
             cls = classify(title, desc)
             if tier is not None:
                 item_tier = tier
@@ -216,6 +228,8 @@ class RSSWorker(Worker):
             try:
                 r = requests.get(feed["url"], headers=UA, timeout=TIMEOUT)
                 r.raise_for_status()
+                if r.encoding and r.encoding.lower() == "iso-8859-1" and r.content.startswith(b"\xef\xbb\xbf"):
+                    r.encoding = "utf-8"
                 items = parse_feed(r.text)
                 new, dup = ingest_items(
                     items, feed=feed["name"], market=feed["market"],
@@ -235,7 +249,7 @@ class RSSWorker(Worker):
 class IndiaFilingsWorker(Worker):
     name = "filings_in"
     description = "NSE corporate announcements -> news_items (official tier)"
-    schedule = Schedule(kind="interval", seconds=1800)
+    schedule = Schedule(kind="interval", seconds=900)
 
     def run(self) -> None:
         res = india_conn.nse_announcements(days=1)
@@ -244,14 +258,20 @@ class IndiaFilingsWorker(Worker):
             return
         items = []
         for r in res.data or []:
+            att = str(r.get("attachment") or "").strip()
+            link = (
+                att
+                if att.startswith(("http://", "https://"))
+                else (f"https://nsearchives.nseindia.com/corporate/{att}" if att else "")
+            )
             items.append({
                 "title": f"{r.get('company') or r.get('symbol')}: "
                          f"{r.get('headline', '')}".strip(" :"),
-                "link": f"https://nsearchives.nseindia.com/corporate/{r.get('attachment', '')}",
+                "link": link,
                 "description": str(r.get("headline", "")),
                 "published": _parse_date(str(r.get("datetime", ""))),
             })
-        new, dup = ingest_items(items, feed="nse-Announcements",
+        new, dup = ingest_items(items, feed="nse-announcements",
                                 market="IN", publisher="NSE")
         self.checkpoint("last", {"new": new, "dup": dup})
         self.logger.info("india_filings_run", new=new, dup=dup)
@@ -263,7 +283,7 @@ class USFilingsWorker(Worker):
     schedule = Schedule(kind="interval", seconds=3600)
 
     # Material forms we surface as events.
-    MATERIAL_FORMS = {"8-K", "10-Q", "10-K"}
+    MATERIAL_FORMS = {"8-K", "10-Q", "10-K", "4"}
 
     def run(self) -> None:
         from apex.db import SessionLocal as SL

@@ -397,12 +397,20 @@ def member_latest_scores(
     unique_dates = np.unique(dates)
     if len(unique_dates) < 30:
         return {"error": "too few dates"}
-    cutoff = unique_dates[-holdout_bars - 1] \
-        if len(unique_dates) > holdout_bars else unique_dates[0]
-    tr_mask = dates <= cutoff
-    te_mask = ~tr_mask
-    if tr_mask.sum() < 100 or te_mask.sum() < 1:
+    latest = dataset.get("X_latest")
+    if latest is None:
+        cutoff = unique_dates[-holdout_bars - 1] if len(unique_dates) > holdout_bars else unique_dates[0]
+        tr_mask = dates <= cutoff
+        latest = Xdf.loc[dates == unique_dates[-1]]
+    else:
+        if latest.empty:
+            return {"error": "no features for the latest market session"}
+        inference_date = pd.Timestamp(latest["date"].max())
+        ends = dataset.get("label_end")
+        tr_mask = (pd.to_datetime(ends) <= inference_date) if ends is not None else (dates < inference_date)
+    if tr_mask.sum() < 100 or latest.empty:
         return {"error": "insufficient train/latest split"}
+    inference = latest[feats].to_numpy(dtype=float)
 
     out: dict[str, dict[str, float]] = {}
     member_ok = []
@@ -414,11 +422,11 @@ def member_latest_scores(
         try:
             m = fac() if callable(fac) else fac
             m.fit(X[tr_mask], y[tr_mask])
-            p = _member_proba(m, X[te_mask])
+            p = _member_proba(m, inference)
             if p is None:
                 continue
             member_ok.append(name)
-            syms = Xdf.iloc[np.where(te_mask)[0]]["symbol"].tolist()
+            syms = latest["symbol"].tolist()
             for sym, pv in zip(syms, p):
                 out.setdefault(sym, {})[f"p_{name}"] = float(pv)
         except Exception:  # noqa: BLE001
@@ -426,7 +434,7 @@ def member_latest_scores(
     if not member_ok:
         return {"error": "no member trained successfully"}
     return {"scores": out, "members": member_ok,
-            "n_symbols": len(out)}
+            "n_symbols": len(out), "as_of": str(pd.Timestamp(latest["date"].max()).date())}
 
 
 # ------------------------------------------------- alternative combiners

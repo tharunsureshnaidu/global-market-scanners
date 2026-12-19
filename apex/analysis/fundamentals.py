@@ -10,6 +10,8 @@ openscreener/screener.in where available (optional deps). Rules from the spec:
 
 from __future__ import annotations
 
+import os
+import threading
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -22,6 +24,7 @@ from apex.models import FundamentalSnapshot, Security
 log = get_logger("apex.analysis.fundamentals")
 
 METRIC_SET = "current_v1"
+_WRITE_LOCK = threading.Lock()
 
 
 def _utcnow() -> datetime:
@@ -52,7 +55,9 @@ def extract_metrics(info: dict[str, Any]) -> dict[str, float | None]:
         "ev_ebitda": _f(g("enterpriseToEbitda", "ev_ebitda")),
         "ev_revenue": _f(g("enterpriseToRevenue", "ev_revenue")),
         "roe": _f(g("returnOnEquity", "roe")),
+        "roce": _f(g("roce")),
         "roa": _f(g("returnOnAssets", "roa")),
+        "book_value": _f(g("bookValue", "book_value")),
         "profit_margin": _f(g("profitMargins", "profit_margin")),
         "operating_margin": _f(g("operatingMargins", "operating_margin")),
         "gross_margin": _f(g("grossMargins", "gross_margin")),
@@ -116,19 +121,65 @@ def snapshot_security(sec: Security) -> FundamentalSnapshot | None:
     yf_symbol = sec.yf_symbol
     if not yf_symbol:
         return None
+    info: dict[str, Any] = {}
     try:
         import yfinance as yf
 
         info = yf.Ticker(yf_symbol).info or {}
     except Exception as exc:  # noqa: BLE001
         log.warning("fundamentals_fetch_failed", symbol=yf_symbol, error=str(exc))
-        return None
+
     metrics = extract_metrics(info)
+    source = "yfinance.info" if info else ""
+    sector = info.get("sector")
+    industry = info.get("industry")
+
+    # Enrich Indian stocks via Screener.in when yfinance omits core ratios/ROCE
+    if (
+        sec.country == "IN"
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+        and any(metrics.get(k) is None for k in ("pe_ratio", "roe", "market_cap", "roce"))
+    ):
+        try:
+            from apex.connectors.shareholding_detail import screener_fundamentals
+
+            sr = screener_fundamentals(sec.symbol)
+            if sr.ok and isinstance(sr.data, dict):
+                for k in ("market_cap", "pe_ratio", "book_value", "dividend_yield", "roce", "roe"):
+                    if metrics.get(k) is None and sr.data.get(k) is not None:
+                        metrics[k] = _f(sr.data.get(k))
+                if not sector and sr.data.get("sector"):
+                    sector = str(sr.data["sector"])[:120]
+                if not industry and sr.data.get("industry"):
+                    industry = str(sr.data["industry"])[:120]
+                source = f"{source}|screener.in" if source else "screener.in"
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not any(v is not None for v in metrics.values()):
+        return None
+
     flags = compute_quality_flags(metrics)
     metrics["_flags"] = flags  # type: ignore[assignment]
 
+    # Reuse US insider/institutional % cleanly when yfinance.info already ran
+    if sec.country == "US" and info and not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            from apex.intelligence.ownership import record_us_ownership
+
+            record_us_ownership(sec.symbol, info, market="US")
+        except Exception:  # noqa: BLE001
+            pass
+
     today = date.today()
-    with SessionLocal() as s:
+    with _WRITE_LOCK, SessionLocal() as s:
+        sec_row = s.get(Security, sec.security_id)
+        if sec_row is not None:
+            if sector and not sec_row.sector:
+                sec_row.sector = str(sector)[:120]
+            if industry and not sec_row.industry:
+                sec_row.industry = str(industry)[:120]
+
         # Unique key is (security_id, period_end, metric_set); period_end is
         # the retrieval date for current_v1 snapshots, so a same-day rerun
         # must update in place rather than violate the constraint.
@@ -141,19 +192,24 @@ def snapshot_security(sec: Security) -> FundamentalSnapshot | None:
         ).scalar_one_or_none()
         payload = {k: v for k, v in metrics.items() if not k.startswith("_")} \
             | {"flags": flags}
+        now_ts = _utcnow()
         if snap is None:
             snap = FundamentalSnapshot(
                 security_id=sec.security_id,
                 period_end=today,
+                filed_at=now_ts,
                 metric_set=METRIC_SET,
                 metrics=payload,
-                source="yfinance.info",
-                retrieved_at=_utcnow(),
+                source=source or "yfinance.info",
+                retrieved_at=now_ts,
             )
             s.add(snap)
         else:
             snap.metrics = payload
-            snap.retrieved_at = _utcnow()
+            snap.source = source or snap.source
+            if snap.filed_at is None:
+                snap.filed_at = now_ts
+            snap.retrieved_at = now_ts
         s.commit()
         return snap
 

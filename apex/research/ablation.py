@@ -24,8 +24,7 @@ from typing import Any
 
 import numpy as np
 
-_HORIZON_DAYS = {"5d": 7, "10d": 14, "20d": 28, "60d": 84,
-                 "90d": 126, "126d": 176, "252d": 352}
+_HORIZON_DAYS = {f"{days}d": days for days in (5, 10, 20, 60, 90, 126, 252)}
 _MIN_GROUP_N = 15
 
 
@@ -82,7 +81,7 @@ def run_event_ablation(market: str, *, horizon: str = "20d",
 
     init_db()
     country = "IN" if market.lower() in {"india", "in"} else "US"
-    horizon_days = _HORIZON_DAYS.get(horizon, 28)
+    horizon_days = _HORIZON_DAYS.get(horizon, 20)
 
     with SessionLocal() as s:
         rows = s.execute(select(DirectionPrediction).where(

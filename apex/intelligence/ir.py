@@ -31,7 +31,12 @@ from apex.models import IrSource, SourceTier
 
 log = get_logger("apex.intelligence.ir")
 
-UA = {"User-Agent": "APEX research workstation (local; contact: localhost)"}
+UA = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    )
+}
 TIMEOUT = 30
 MAX_LINKS_PER_SOURCE = 30
 
@@ -203,5 +208,30 @@ def crawl_sources(*, market: str | None = None) -> dict[str, Any]:
             "results": results}
 
 
+DEFAULT_IR_SOURCES: list[tuple[str, str, str, str, str]] = [
+    ("AAPL", "US", "Apple Newsroom", "https://www.apple.com/newsroom/rss-feed.rss", "rss"),
+    ("MSFT", "US", "Microsoft News", "https://news.microsoft.com/source/feed/", "rss"),
+    ("NVDA", "US", "NVIDIA Newsroom", "https://nvidianews.nvidia.com/releases.xml", "rss"),
+    ("AMZN", "US", "Amazon Company News", "https://www.aboutamazon.com/news/company-news.rss", "rss"),
+    ("GOOGL", "US", "Google Official Blog", "https://blog.google/rss/", "rss"),
+    ("HDFCBANK", "IN", "HDFC Bank Press Releases", "https://www.hdfcbank.com/personal/about-us/news-room/press-release", "html"),
+    ("ICICIBANK", "IN", "ICICI Bank News Room", "https://www.icicibank.com/about-us/news-room", "html"),
+]
+
+
+def seed_default_ir_sources() -> int:
+    """Populate default verified company newsrooms once when empty."""
+    init_db()
+    with SessionLocal() as s:
+        if s.execute(select(IrSource).limit(1)).first() is not None:
+            return 0
+    added = 0
+    for sym, mkt, name, url, kind in DEFAULT_IR_SOURCES:
+        register_source(sym, url, market=mkt, name=name, kind=kind)
+        added += 1
+    return added
+
+
 __all__ = ["register_source", "list_sources", "set_enabled",
-           "extract_article_links", "crawl_source", "crawl_sources"]
+           "extract_article_links", "crawl_source", "crawl_sources",
+           "DEFAULT_IR_SOURCES", "seed_default_ir_sources"]

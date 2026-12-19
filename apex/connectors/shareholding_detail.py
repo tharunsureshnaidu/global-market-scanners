@@ -164,4 +164,70 @@ def screener_shareholding(symbol: str) -> ProviderResult:
                           meta={"count": len(rows), "url": url})
 
 
-__all__ = ["screener_shareholding", "parse_quarterly_shp"]
+_TOP_RATIOS_RE = re.compile(r'id="top-ratios"[^>]*>(.*?)</ul>', re.S)
+_LI_RE = re.compile(r"<li[^>]*>(.*?)</li>", re.S)
+_NUM_RE = re.compile(r"(-?[\d,]+(?:\.\d+)?)")
+_SEC_LINK_RE = re.compile(r'href="/market/[^"]+"[^>]*>([^<]+)<')
+
+
+def parse_top_ratios(html: str) -> dict[str, Any]:
+    """Parse Screener.in #top-ratios & sector breadcrumbs."""
+    out: dict[str, Any] = {}
+    m = _TOP_RATIOS_RE.search(html or "")
+    if m:
+        for li in _LI_RE.findall(m.group(1)):
+            txt = re.sub(r"\s+", " ", _text(li)).strip()
+            low = txt.lower()
+            nm = _NUM_RE.search(txt.replace("₹", ""))
+            if not nm:
+                continue
+            try:
+                val = float(nm.group(1).replace(",", ""))
+            except ValueError:
+                continue
+            if "market cap" in low:
+                # Screener reports Market Cap in ₹ Cr. -> convert to INR (Cr * 1e7)
+                out["market_cap"] = val * 1e7
+            elif "stock p/e" in low:
+                out["pe_ratio"] = val
+            elif "book value" in low:
+                out["book_value"] = val
+            elif "dividend yield" in low:
+                out["dividend_yield"] = val / 100.0
+            elif low.startswith("roce"):
+                out["roce"] = val / 100.0
+            elif low.startswith("roe"):
+                out["roe"] = val / 100.0
+    links = [unescape(x).strip() for x in _SEC_LINK_RE.findall(html or "") if x.strip()]
+    if links:
+        out["sector"] = links[0]
+        if len(links) > 1:
+            out["industry"] = links[-1]
+    return out
+
+
+def screener_fundamentals(symbol: str) -> ProviderResult:
+    """Fetch top-ratios & sector/industry from Screener.in for an IN symbol."""
+    slug = _slug(symbol)
+    for url in (BASE.format(slug=slug), f"https://www.screener.in/company/{slug}/"):
+        try:
+            r = requests.get(url, headers=UA, timeout=TIMEOUT)
+            if r.status_code == 404:
+                continue
+            r.raise_for_status()
+            parsed = parse_top_ratios(r.text)
+            if parsed:
+                return ProviderResult(
+                    ok=True, source="screener.in", data=parsed,
+                    retrieved_at=_utcnow(), meta={"url": url},
+                )
+        except Exception as exc:  # noqa: BLE001
+            err = str(exc)[:200]
+            continue
+    return ProviderResult(ok=False, source="screener.in",
+                          error="no fundamental ratios parsed",
+                          retrieved_at=_utcnow())
+
+
+__all__ = ["screener_shareholding", "parse_quarterly_shp",
+           "screener_fundamentals", "parse_top_ratios"]

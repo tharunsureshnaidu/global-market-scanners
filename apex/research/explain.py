@@ -144,6 +144,9 @@ def llm_explanation(row: dict[str, Any], *,
     client = client or CLIENT
     model = model or SETTINGS.ollama_model_small
     meta: dict[str, Any] = {"model": model, "ok": False}
+    if not SETTINGS.ollama_enabled:
+        meta["error"] = "ollama disabled"
+        return None, meta
     if not client.available():
         meta["error"] = "ollama unavailable"
         return None, meta

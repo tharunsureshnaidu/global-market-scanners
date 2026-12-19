@@ -226,63 +226,79 @@ def sme_universe() -> ProviderResult:
 # ---------------------------------------------------------------------------
 
 
-def nse_announcements(symbol: str | None = None, days: int = 7) -> ProviderResult:
-    """Recent NSE corporate announcements.
+def _normalize_nse_announcements(rows: Any) -> list[dict[str, Any]]:
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        out.append({
+            "symbol": str(r.get("symbol", "")).upper(),
+            "company": r.get("sm_name") or r.get("company") or r.get("symbol", ""),
+            "headline": r.get("desc", r.get("headline", "")),
+            "datetime": str(r.get("an_dt", r.get("datetime", ""))),
+            "attachment": r.get("attchmntFile", r.get("attachment", "")),
+            "raw": r,
+        })
+    return out
 
-    Uses nsepython's announcement API when available; falls back to the NSE
-    corporate-announcements JSON endpoint.
-    """
+
+def nse_announcements(symbol: str | None = None, days: int = 7) -> ProviderResult:
+    """Recent NSE corporate announcements via nsepython.nsefetch or cookie-warmed session."""
+    from datetime import timedelta
+
+    td = date.today().strftime("%d-%m-%Y")
+    fd = (date.today() - timedelta(days=max(days, 0))).strftime("%d-%m-%Y")
+    url = "https://www.nseindia.com/api/corporate-announcements?index=equities"
+    if symbol:
+        url += f"&symbol={symbol.upper()}&from_date={fd}&to_date={td}"
+    elif days > 1:
+        url += f"&from_date={fd}&to_date={td}"
+
     nsepython = _optional_import("nsepython")
     try:
-        if nsepython is not None and hasattr(nsepython, "announcements"):
-            rows = nsepython.announcements(symbol=symbol)
-            out = [
-                {
-                    "symbol": str(r.get("symbol", "")).upper(),
-                    "company": r.get("company", ""),
-                    "headline": r.get("desc", r.get("headline", "")),
-                    "datetime": str(r.get("an_dt", r.get("datetime", ""))),
-                    "attachment": r.get("attchmntFile", r.get("attachment", "")),
-                    "raw": r,
-                }
-                for r in rows
-            ]
-            return ProviderResult(
-                ok=True, source="nsepython.announcements", data=out,
-                retrieved_at=_utcnow(), meta={"count": len(out)},
-            )
+        if nsepython is not None:
+            if hasattr(nsepython, "nsefetch"):
+                rows = nsepython.nsefetch(url)
+                if isinstance(rows, list):
+                    out = _normalize_nse_announcements(rows)
+                    return ProviderResult(
+                        ok=True, source="nsepython.nsefetch", data=out,
+                        retrieved_at=_utcnow(), meta={"count": len(out)},
+                    )
+            elif hasattr(nsepython, "announcements"):
+                rows = nsepython.announcements(symbol=symbol)
+                if isinstance(rows, list):
+                    out = _normalize_nse_announcements(rows)
+                    return ProviderResult(
+                        ok=True, source="nsepython.announcements", data=out,
+                        retrieved_at=_utcnow(), meta={"count": len(out)},
+                    )
     except Exception as exc:  # noqa: BLE001
         log.warning("nsepython_announcements_failed", error=str(exc))
 
     try:
-        # NSE corporate announcements endpoint (used by nsepython under the
-        # hood; calling it directly keeps us independent of its API drift).
-        payload = {
-            "index": "equities",
-            "symbol": symbol or "",
-            "from_date": "",
-            "to_date": "",
-            "board": "",
-        }
-        resp = requests.get(
-            "https://www.nseindia.com/api/corporate-announcements"
-            "?index=equities&symbol=" + (symbol or "")
-            + f"&from_date={date.today().isoformat()}&to_date={date.today().isoformat()}",
-            headers=HEADERS, timeout=30,
-        )
+        sess = requests.Session()
+        sess.headers.update({
+            "User-Agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "application/json, text/plain, */*",
+            "Referer": "https://www.nseindia.com/",
+        })
+        sess.get("https://www.nseindia.com", timeout=15)
+        resp = sess.get(url, timeout=30)
         resp.raise_for_status()
         rows = resp.json()
-        out = [
-            {
-                "symbol": str(r.get("symbol", "")).upper(),
-                "company": r.get("symbol", ""),
-                "headline": r.get("desc", ""),
-                "datetime": r.get("an_dt", ""),
-                "attachment": r.get("attchmntFile", ""),
-                "raw": r,
-            }
-            for r in rows
-        ]
+        if not isinstance(rows, list):
+            return ProviderResult(
+                ok=False, source="nse.corporate-announcements",
+                error=f"unexpected payload type {type(rows).__name__}",
+                retrieved_at=_utcnow(),
+            )
+        out = _normalize_nse_announcements(rows)
         return ProviderResult(
             ok=True, source="nse.corporate-announcements", data=out,
             retrieved_at=_utcnow(), meta={"count": len(out)},

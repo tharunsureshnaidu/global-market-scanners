@@ -49,7 +49,7 @@ def fred_series(series_id: str, market: str = "US") -> ProviderResult:
             FRED_BASE,
             params={"id": series_id, "cosd": "2015-01-01"},
             headers=FRED_HEADERS,
-            timeout=30,
+            timeout=10,
         )
         resp.raise_for_status()
         import io

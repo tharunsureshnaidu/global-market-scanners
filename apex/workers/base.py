@@ -13,6 +13,7 @@ also be run standalone via ``python -m apex worker <name> --once``.
 
 from __future__ import annotations
 
+import os
 import signal
 import threading
 import time
@@ -23,6 +24,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from apex.config import SETTINGS
 from apex.db import SessionLocal
 from apex.logging import get_logger
 from apex.models import JobCheckpoint, WorkerFailure, WorkerHeartbeat, WorkerStatus
@@ -69,6 +71,23 @@ class Schedule:
         )
 
 
+def try_lock_file(handle) -> bool:
+    """Acquire a process lock until the open file handle closes."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
 class Worker(ABC):
     """Base class for all APEX workers."""
 
@@ -108,14 +127,10 @@ class Worker(ABC):
         failures = 0
         while not self._stop.is_set():
             try:
-                self._beat(WorkerStatus.RUNNING)
-                self.run()
-                self._beat(WorkerStatus.IDLE, success=True)
+                self.run_once()
                 failures = 0
             except Exception as exc:  # noqa: BLE001 - worker isolation boundary
                 failures += 1
-                self._record_failure(exc)
-                self._beat(WorkerStatus.ERROR, error=str(exc)[:500])
                 backoff = min(
                     self.retry_base_seconds * (2 ** (failures - 1)), 3600
                 )
@@ -146,14 +161,20 @@ class Worker(ABC):
 
     def run_once(self) -> None:
         """Single execution used by the scheduler and ``worker --once``."""
-        self._beat(WorkerStatus.RUNNING)
-        try:
-            self.run()
-            self._beat(WorkerStatus.IDLE, success=True)
-        except Exception as exc:  # noqa: BLE001
-            self._record_failure(exc)
-            self._beat(WorkerStatus.ERROR, error=str(exc)[:500])
-            raise
+        run_dir = SETTINGS.data_dir / "run" / "workers"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        with (run_dir / f"{self.name}.lock").open("a+") as lock:
+            if not try_lock_file(lock):
+                self.logger.info("worker_already_running", worker=self.name)
+                return
+            self._beat(WorkerStatus.RUNNING)
+            try:
+                self.run()
+                self._beat(WorkerStatus.IDLE, success=True)
+            except Exception as exc:  # noqa: BLE001
+                self._record_failure(exc)
+                self._beat(WorkerStatus.ERROR, error=str(exc)[:500])
+                raise
 
     def checkpoint(self, key: str, state: dict[str, Any]) -> None:
         with SessionLocal() as s:

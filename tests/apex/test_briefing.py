@@ -44,7 +44,7 @@ def test_qualify_row_clean_pass():
 
 def test_qualify_row_each_gate_fails():
     cfg = br.BriefingConfig()
-    res = br.qualify_row(_row(direction="DOWN", p_up=0.4,
+    res = br.qualify_row(_row(direction="DOWN", p_up=0.4, p_outperform=0.4,
                               expected_return=-0.01,
                               data_freshness={"stale": True}),
                          cfg, dollar_vol=1e3)

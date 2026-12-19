@@ -34,7 +34,7 @@ from apex.workers.base import Schedule, Worker
 log = get_logger("apex.workers.signals")
 
 PILLAR_THRESHOLD = 70.0
-MAX_PER_RUN = 400
+MAX_PER_RUN = 600
 SOURCE = "apex:score_v1"
 
 # pillars worth emitting as standalone signals (higher = more bullish)
@@ -236,7 +236,7 @@ def _reap_invalidated(s, scores: list[SignalScore]) -> int:
 class SignalSynthesisWorker(Worker):
     name = "signal_synthesis"
     description = "Emit apex-native Signal rows from opportunity scores"
-    schedule = Schedule(kind="interval", seconds=3600)
+    schedule = Schedule(kind="interval", seconds=300)
 
     def run(self) -> None:
         scores = _latest_scores()

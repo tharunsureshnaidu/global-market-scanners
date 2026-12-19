@@ -18,6 +18,7 @@ class IrWorker(Worker):
     schedule = Schedule(kind="interval", seconds=3600)
 
     def run(self) -> None:
+        ir.seed_default_ir_sources()
         stats = ir.crawl_sources()
         self.checkpoint("last", {k: v for k, v in stats.items()
                                  if k != "results"})

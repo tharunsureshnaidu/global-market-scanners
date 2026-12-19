@@ -93,6 +93,7 @@ def ingest_worldbank_tenders(*, country: str = "India", market: str = "IN",
     init_db()
     cutoff = (_utcnow().date() - timedelta(days=days))
     n_new = n_dup = n_resolved = n_events = 0
+    pending_events: list[tuple[dict[str, Any], str]] = []
     with SessionLocal() as s:
         for n in res.data or []:
             aw = _parse_awarded_on(n.get("noticedate"))
@@ -129,10 +130,23 @@ def ingest_worldbank_tenders(*, country: str = "India", market: str = "IN",
                 s.flush()
                 n_new += 1
                 if sec is not None:
-                    sym = sec.symbol
-                    _emit_tender_event(contract, sym, market)
-                    n_events += 1
+                    pending_events.append((
+                        {
+                            "contract_id": contract.contract_id,
+                            "title": contract.title,
+                            "agency": contract.agency,
+                            "value": contract.value,
+                            "currency": contract.currency,
+                            "source_url": contract.source_url,
+                            "awarded_on": contract.awarded_on,
+                        },
+                        sec.symbol,
+                    ))
         s.commit()
+    for cdata, sym in pending_events:
+        stub = GovernmentContract(**cdata)
+        _emit_tender_event(stub, sym, market)
+        n_events += 1
     return {"new": n_new, "dup": n_dup, "resolved": n_resolved,
             "events": n_events, "source": _SOURCE}
 

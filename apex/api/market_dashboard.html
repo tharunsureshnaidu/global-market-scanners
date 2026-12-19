@@ -1,0 +1,1082 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>APEX — Market Intelligence</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{font-family:Inter,system-ui,-apple-system,sans-serif;margin:0;background:#0b0d12;color:#edf0f5}
+.shell{max-width:1240px;margin:auto;padding:20px 24px 48px}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.topbar h1{font-size:1.3rem;margin:0;letter-spacing:-.01em}
+.top-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.live{font-size:.82rem;font-weight:500}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #232834;padding-bottom:10px;margin-bottom:16px}
+.tab{background:#121620;border:1px solid #252b38;color:#aab2c0;padding:.48rem .85rem;border-radius:8px;font-size:.83rem;font-weight:500}
+.tab.active{background:#1d2536;border-color:#4f6ef7;color:#fff}
+.pane{display:none}.pane.active{display:block}
+h2{font-size:.76rem;text-transform:uppercase;letter-spacing:.08em;color:#9da6b5;margin:20px 0 8px}
+table{border-collapse:collapse;width:100%;font-size:.82rem}
+td,th{border-bottom:1px solid #222733;padding:.5rem .6rem;text-align:left;vertical-align:top}
+th{color:#9da6b5;font-weight:600;white-space:nowrap}
+tr:hover td{background:#111620}
+.state-CONFIRMED_SETUP,.pos{color:#4ade80}.state-SETUP_FORMING{color:#a3e635}.state-WATCH{color:#facc15}.state-AVOID,.state-INVALIDATED,.neg{color:#f87171}
+.score,.num{font-variant-numeric:tabular-nums}.muted{color:#8b93a7}
+.card{display:inline-block;background:#141923;border:1px solid #252b38;border-radius:9px;padding:.75rem .95rem;margin:.25rem 0}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-bottom:12px}
+.metrics .card{display:block;margin:0}
+.kpi-val{font-size:1.25rem;font-weight:600;margin-top:2px}
+.kpi-lbl{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:#8b93a7}
+.monitor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,530px),1fr));gap:12px}
+.monitor-grid article{min-width:0;margin:0}
+.monitor-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.monitor-head h3{font-size:.95rem;margin:0}
+.monitor-table{overflow:auto}.monitor-table table{display:table;white-space:nowrap}
+.monitor-table td,.monitor-table th{vertical-align:middle}.monitor-table tbody th{color:#dde4ef}.monitor-name{display:block;font-size:.72rem;margin-top:2px}
+.monitor-note{margin:8px 0 0;font-size:.76rem}.monitor-chart{display:block;width:76px;height:24px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+.panel details{margin:.5rem 0}.panel summary{cursor:pointer}.panel h3{font-size:.85rem;margin:.8rem 0 .25rem}.panel li{margin:.3rem 0}
+.table-scroll{overflow:auto}.market-research{margin-top:14px}.market-research+.market-research{border-top:1px solid #303744;padding-top:10px}.market-research h4{margin:.7rem 0 .3rem;font-size:.85rem}
+.panel{background:#10141c;border:1px solid #232834;border-radius:10px;padding:14px;margin-bottom:12px}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.pill{display:inline-block;padding:2px 7px;border-radius:999px;font-size:.72rem;background:#1c2230;color:#cbd2dc;border:1px solid #2c3446}
+.empty{border:1px dashed #303744;border-radius:9px;padding:16px;color:#929baa;text-align:center}
+input,select,button{background:#151922;color:#edf0f5;border:1px solid #303744;border-radius:7px;padding:.45rem .65rem;font-size:.82rem}
+button{cursor:pointer}button:hover{background:#202736}button.primary{background:#253559;border-color:#4f6ef7}
+button.sm{padding:.25rem .5rem;font-size:.74rem}
+.comp-row{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:.78rem}
+.comp-bar{flex:1;height:6px;background:#1d222e;border-radius:4px;overflow:hidden}
+.comp-fill{height:100%;background:#4f6ef7}
+
+.shortlist-header,.shortlist-group-head,.shortlist-card header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.shortlist-header h2{font-size:1.55rem;letter-spacing:-.025em;text-transform:none;color:#edf0f5;margin:4px 0}
+.shortlist-header p{margin:.4rem 0}.shortlist-controls{display:flex;align-items:center;gap:8px}.shortlist-group{margin:10px 0 20px}
+.shortlist-group-head{border-bottom:1px solid #303744;margin-bottom:10px;padding:4px 0 8px}.shortlist-group-head h3{margin:0;font-size:1rem}
+.shortlist-grid,.evidence-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:10px;align-items:start}
+.shortlist-card{border:1px solid #303744;background:#111721;border-radius:10px;padding:13px;min-width:0}.shortlist-card h3{margin:0;font-size:1.1rem}
+.shortlist-card header p{margin:3px 0}.shortlist-card .qualified{color:#a3e6b6;border-color:#367652}.shortlist-card summary,.shortlist-method summary{cursor:pointer}
+.shortlist-card details{margin-top:9px}.stock-outlook{margin:.6rem 0;line-height:1.4}.stock-why,.evidence-list{padding-left:1.15rem;line-height:1.45}
+.stock-why li+li,.evidence-list li+li{margin-top:.25rem}.shortlist-actions{min-height:26px}.scan-context{font-size:.77rem}
+.stock-evidence{border-top:1px solid #303744;margin-top:9px;padding-top:4px;font-size:.84rem;overflow-wrap:anywhere}.stock-evidence h4{margin:.6rem 0 .2rem}
+.stock-evidence dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:5px;margin:.5rem 0}.stock-evidence dd{margin:0;font-variant-numeric:tabular-nums}
+.stock-evidence dt,.evidence-date{color:#aab2c0;font-size:.75rem}.evidence-date{display:block}.source-link{color:#91caff}.shortlist-brief{color:#86efac}
+
+@media(max-width:700px){body{font-size:14px}.shell{padding:12px}table{display:block;overflow-x:auto;white-space:nowrap}}
+</style></head><body>
+<div class="shell">
+ <div class="topbar">
+  <div><h1>APEX — Market Intelligence</h1><div id="sysline" class="muted" style="font-size:.76rem;margin-top:2px"></div></div>
+  <div class="top-actions">
+   <select aria-label="Market" id="mktFilter" onchange="refreshAll()">
+    <option value="">All Markets (IN + US)</option>
+    <option value="IN">India (NSE/BSE)</option>
+    <option value="US">US (NYSE/NASDAQ)</option>
+   </select>
+   <button onclick="refreshAll()">Refresh</button>
+   <span id="engine-pill" class="live">● connecting</span>
+   <button id="ai-pill" class="sm" onclick="showTab('system',document.getElementById('tab-system'))">Ollama status</button>
+  </div>
+ </div>
+
+ <div class="tabs">
+  <button id="tab-shortlist" class="tab active" onclick="showTab('shortlist',this)">Stock Shortlist</button>
+  <button id="tab-overview" class="tab" onclick="showTab('overview',this)">Market Overview</button>
+  <button id="tab-stocks" class="tab" onclick="showTab('stocks',this)">Stocks & Watchlist</button>
+  <button class="tab" onclick="showTab('signals',this)">Signals & Outcomes</button>
+  <button class="tab" onclick="showTab('intel',this)">Events, Alerts & Investigations</button>
+  <button id="tab-system" class="tab" onclick="showTab('system',this)">Workers & System</button>
+ </div>
+
+ <div id="pane-shortlist" class="pane active">
+  <section class="shortlist-header" aria-labelledby="shortlist-heading">
+   <div>
+    <h2 id="shortlist-heading">Stock shortlist</h2>
+    <p class="muted">Current scanner setups with dated fundamentals and links to available company evidence.</p>
+   </div>
+   <div class="shortlist-controls">
+    <label for="shortlistLimit">Maximum stocks</label>
+    <select id="shortlistLimit" onchange="loadShortlist()">
+     <option value="10">10</option><option value="12" selected>12</option><option value="15">15</option>
+    </select>
+   </div>
+  </section>
+  <p id="shortlistStatus" class="muted" role="status">Loading local research…</p>
+  <div id="shortlistResults"></div>
+  <details class="panel shortlist-method">
+   <summary>How stocks are selected</summary>
+   <p>The screen considers the 80 highest latest setup scores and checks any current briefing pick. A stock needs a price from the benchmark's latest stored session, fresh provider fundamentals, and positive profitability or cash-flow evidence. Briefing-qualified names come first, followed by news and ownership coverage and scanner score.</p>
+   <p>Promoter percentages reflect their reporting periods. Public policy and relationship records are shown with sources. Future prospects describe what the next disclosure would need to confirm.</p>
+  </details>
+ </div>
+
+ <div id="pane-overview" class="pane">
+  <section class="panel" aria-labelledby="market-monitor-heading">
+   <div class="toolbar" style="justify-content:space-between">
+    <h2 id="market-monitor-heading" style="margin:0">Market monitor</h2>
+    <span class="muted" id="market-monitor-status" role="status">Connecting to Yahoo Finance…</span>
+   </div>
+   <div class="monitor-grid" id="market-monitor"></div>
+   <p class="muted monitor-note">Yahoo Finance regular-session five-minute bars. Provider delays vary. The percentage compares the latest available bar with the last reported bar of the previous session. Scanner scores and model forecasts use daily research data.</p>
+  </section>
+  <div id="kpis" class="metrics"></div>
+  <div class="grid2">
+   <div class="panel">
+    <div class="toolbar" style="justify-content:space-between;margin-bottom:8px">
+     <h2 style="margin:0">Recommendation & Qualification</h2>
+     <div>
+      <button class="sm primary" onclick="runBriefing('IN')">Run IN Briefing</button>
+      <button class="sm primary" onclick="runBriefing('US')">Run US Briefing</button>
+      <span id="briefMsg" class="muted" style="font-size:.75rem"></span>
+     </div>
+    </div>
+    <div id="briefing"></div>
+   </div>
+   <div class="panel">
+    <h2 style="margin-top:0">Market Regime</h2>
+    <div id="regime"></div>
+    <h2>Investment Verdicts (7d)</h2>
+    <div id="verdictsum"></div>
+   </div>
+  </div>
+  <div class="panel">
+   <h2 style="margin-top:0">Market Research</h2>
+   <p class="muted">Scanner setups are research observations. The briefing above applies the recommendation gates.</p>
+   <div id="recs"></div>
+  </div>
+ </div>
+
+ <div id="pane-stocks" class="pane">
+  <div class="panel">
+   <div class="toolbar" style="justify-content:space-between">
+    <h2 style="margin:0">Watchlist · Daily Prices</h2>
+    <div class="toolbar" style="margin:0">
+     <input id="watchSym" placeholder="Add ticker (e.g. RELIANCE, AAPL)" size="22">
+     <select id="watchMkt"><option value="IN">IN</option><option value="US">US</option></select>
+     <button class="primary" onclick="addWatch()">+ Watch</button>
+     <span id="watchMsg" class="muted" style="font-size:.76rem"></span>
+    </div>
+   </div>
+   <div id="watchlist"></div>
+  </div>
+
+  <div id="inspector" class="panel" style="display:none"></div>
+
+  <div class="panel">
+   <div class="toolbar" style="justify-content:space-between">
+    <h2 style="margin:0">Tracked Stocks Explorer</h2>
+    <div class="toolbar" style="margin:0">
+     <input id="stockQ" placeholder="Search symbol or company..." size="24" onkeydown="if(event.key==='Enter')loadStocks()">
+     <label style="font-size:.78rem;color:#aab2c0"><input type="checkbox" id="pricedOnly" checked onchange="loadStocks()"> Priced only</label>
+     <button onclick="loadStocks()">Search</button>
+    </div>
+   </div>
+   <div id="stocksTable"></div>
+  </div>
+ </div>
+
+ <div id="pane-signals" class="pane">
+  <div class="panel">
+   <h2 style="margin-top:0">Research Signals</h2>
+   <div id="signalsTable"></div>
+  </div>
+  <div class="grid2">
+   <div class="panel"><h2 style="margin-top:0">Top Opportunity Scores</h2>
+    <div class="toolbar"><select id="scoreState" aria-label="Setup state" onchange="loadSignalsTab()">
+     <option value="">All states</option><option value="CONFIRMED_SETUP">Confirmed setup</option>
+     <option value="SETUP_FORMING">Setup forming</option><option value="WATCH">Watch</option>
+     <option value="WAIT">Wait</option><option value="AVOID">Avoid</option><option value="INVALIDATED">Invalidated</option>
+    </select></div><div id="scores"></div></div>
+   <div class="panel"><h2 style="margin-top:0">Market-Wide Rankings</h2>
+    <div class="toolbar">
+     <select id="rankCategory" aria-label="Ranking category" onchange="loadSignalsTab()">
+      <option value="horizon:5d">Short-term (5d)</option>
+      <option value="horizon:20d" selected>Swing (20d)</option>
+      <option value="horizon:60d">Medium-term (60d)</option>
+      <option value="horizon:252d">Long-term (252d)</option>
+      <option value="category:undervalued">Undervalued</option>
+      <option value="category:growth">Growth</option>
+      <option value="category:momentum">Momentum</option>
+      <option value="category:institutional_accumulation">Institutional Accumulation</option>
+      <option value="category:event_driven">Event-Driven</option>
+      <option value="category:turnaround">Turnaround</option>
+      <option value="category:compounders">Compounders</option>
+      <option value="category:contrarian">Contrarian</option>
+     </select>
+     <span id="rankMeta" class="muted"></span>
+    </div>
+    <div id="rankingsTable"></div>
+   </div>
+  </div>
+  <div class="panel">
+   <h2 style="margin-top:0">Model Leaderboard (Walk-Forward OOF)</h2>
+   <div id="leaderboardTable"></div>
+  </div>
+  <div class="panel">
+   <h2 style="margin-top:0">Forecast Outcomes</h2>
+   <div class="toolbar">
+    <label for="predictionOutcome">Result</label>
+    <select id="predictionOutcome" onchange="loadPredictionOutcomes()">
+     <option value="">All results</option><option value="hit">Correct</option>
+     <option value="miss">Incorrect</option><option value="pending">Pending</option>
+    </select>
+    <label for="predictionSymbol">Symbol</label>
+    <input id="predictionSymbol" maxlength="40" placeholder="All symbols"
+           onchange="loadPredictionOutcomes()" onkeydown="if(event.key==='Enter')loadPredictionOutcomes()">
+    <span id="predictionSummary" class="muted" role="status"></span>
+   </div>
+   <p class="muted">A baseline forecast is correct when its benchmark-relative call matches the realized result over the completed horizon. A scanner flag is an observation. Baseline probabilities are score-based estimates.</p>
+   <div id="preds"></div>
+  </div>
+  <div class="grid2">
+   <div class="panel">
+    <div class="toolbar" style="justify-content:space-between">
+     <h2 style="margin:0">Alpha Discovery Lab &amp; Champion</h2>
+     <button class="sm primary" onclick="triggerAlphaLab()">Run Alpha Cycle</button>
+    </div>
+    <div id="championBox" class="muted" style="margin-bottom:6px"></div>
+    <div id="alphaLabTable"></div>
+   </div>
+   <div class="panel">
+    <div class="toolbar" style="justify-content:space-between">
+     <h2 style="margin:0">Portfolio &amp; Risk Simulation</h2>
+     <span id="portMeta" class="muted"></span>
+    </div>
+    <div id="portfolioSimBox"></div>
+   </div>
+  </div>
+ </div>
+
+ <div id="pane-intel" class="pane">
+  <div class="grid2">
+   <div class="panel"><h2 style="margin-top:0">What Changed (48h)</h2><div id="intel"></div></div>
+   <div class="panel">
+    <h2 style="margin-top:0">Open Alerts</h2><div id="alerts"></div>
+    <h2>Insider &amp; Pledge Activity</h2><div id="insider"></div>
+   </div>
+  </div>
+  <div class="panel">
+   <h2 style="margin-top:0">Public-Disclosure Key Moments &amp; Unusual Activity</h2>
+   <p class="muted">Clustered insider/promoter filings and high-volume price moves cross-checked against public disclosures.</p>
+   <div id="surveillanceBox"></div>
+  </div>
+  <div class="panel"><h2 style="margin-top:0">Recent Events</h2><div id="events"></div></div>
+  <div class="grid2">
+   <div class="panel"><h2 style="margin-top:0">Recent Filings and Documents</h2><div id="docs"></div></div>
+   <div class="panel"><h2 style="margin-top:0">Investor Relations Sources</h2><div id="irsrc"></div></div>
+  </div>
+  <div class="panel">
+   <h2 style="margin-top:0">Deep Investigation</h2>
+   <div class="toolbar">
+    <input id="invq" placeholder="Symbol or research question (e.g. RELIANCE)" size="30">
+    <select id="invk"><option>company</option><option>user</option><option>market</option><option>event</option><option>anomaly</option><option>institutional</option></select>
+    <button class="primary" onclick="runInv()">Run Investigation</button>
+    <span id="invmsg" class="muted"></span>
+   </div>
+   <div id="invdetail"></div>
+   <div id="invtable"></div>
+  </div>
+ </div>
+
+ <div id="pane-system" class="pane">
+  <section class="panel" aria-labelledby="ai-heading">
+   <h2 id="ai-heading" style="margin-top:0">Ollama · Local AI</h2>
+   <p id="aiProcessing" role="status">Checking Ollama…</p>
+   <p class="muted">Ollama helps extract news and can write optional CLI explanations from existing evidence. Price calculations, market regimes, forecasts, and qualification gates run in the research engine.</p>
+   <div id="aiModels"></div><p id="aiBatch" class="muted"></p>
+  </section>
+  <div class="panel"><h2 style="margin-top:0">Workers</h2><div id="workers"></div></div>
+  <div class="grid2">
+   <div class="panel"><h2 style="margin-top:0">Universe Coverage</h2><div id="universe"></div></div>
+   <div class="panel"><h2 style="margin-top:0">ML Models & Knowledge</h2><div id="mlmodels"></div><div id="evstats" style="margin-top:10px"></div></div>
+  </div>
+  <div class="panel"><h2 style="margin-top:0">Strategy Registry</h2><div id="strategies"></div></div>
+  <div class="grid2">
+   <div class="panel"><h2 style="margin-top:0">Research Experiments</h2><div id="experiments"></div></div>
+   <div class="panel"><h2 style="margin-top:0">Investigation Capabilities</h2><div id="caps"></div></div>
+  </div>
+  <div class="panel"><h2 style="margin-top:0">Knowledge Base</h2><div id="kb"></div></div>
+ </div>
+</div>
+
+<script>
+async function j(u,opts){
+ const r=await fetch(u,opts);
+ const text=await r.text();
+ let data={};
+ try{data=text?JSON.parse(text):{}}catch(_){data={raw:text}}
+ if(!r.ok)throw new Error(data.detail||data.error||('HTTP '+r.status));
+ return data;
+}
+function esc(s){return String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function fmtTs(ts){
+ if(!ts)return '—';
+ const d=new Date(/(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(ts)?ts:ts+'Z');
+ return isNaN(d)?esc(ts.slice(0,16)):d.toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+}
+function fmtPct(v){
+ if(v==null||isNaN(v))return '<span class="muted">—</span>';
+ const cls=v>0?'pos':v<0?'neg':'muted';
+ return `<span class="${cls}">${v>0?'+':''}${Number(v).toFixed(2)}%</span>`;
+}
+function mkt(){return document.getElementById('mktFilter').value}
+const marketPanels = new Map();
+let marketRequest = 0;
+
+function number(v){
+ return v==null?'—':Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function drawSession(canvas, series, color){
+ const ctx=canvas.getContext('2d');
+ const values=series.map(point=>point.close);
+ const times=series.map(point=>Date.parse(point.time));
+ const low=Math.min(...values), span=Math.max(...values)-low;
+ const elapsed=times.at(-1)-times[0];
+ ctx.strokeStyle=color;
+ ctx.lineWidth=2.5;
+ ctx.beginPath();
+ values.forEach((price,i)=>{
+  const x=3+(canvas.width-6)*(times[i]-times[0])/elapsed;
+  const y=span?canvas.height-4-(canvas.height-8)*(price-low)/span:canvas.height/2;
+  if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+ });
+ ctx.stroke();
+}
+function quoteLabel(quote){
+ if(quote.status==='daily_fallback')return 'Stored daily bar · '+quote.session_date;
+ if(quote.status==='unavailable')return 'Unavailable';
+ const start=quote.bar_start;
+ const end=quote.bar_end;
+ const local=start.slice(0,10)+' '+start.slice(11,16)+'–'+end.slice(11,16);
+ const label=quote.status==='cached_intraday'?'Cached bar':quote.bar_complete_at_retrieval?'5m bar':'Forming bar';
+ return label+' · '+local;
+}
+async function loadMarketMonitor(){
+ const request=++marketRequest;
+ const codes=mkt()?[mkt()]:['IN','US'];
+ const result=await Promise.allSettled(codes.map(code=>j('/api/market-monitor?market='+code)));
+ if(request!==marketRequest)return;
+ result.forEach((item,i)=>{if(item.status==='fulfilled')marketPanels.set(codes[i],item.value)});
+ const host=document.getElementById('market-monitor');
+ const status=document.getElementById('market-monitor-status');
+ const labels={IN:'India',US:'United States'};
+ status.textContent=result.every(item=>item.status==='fulfilled')
+  ?'Checks for new bars every minute'
+  :'Some market data could not be refreshed';
+ host.innerHTML=codes.map((code,i)=>{
+  const data=marketPanels.get(code);
+  if(!data)return '<article class="panel"><h3>'+labels[code]+'</h3><p class="muted">Market data unavailable</p></article>';
+  const b=data.breadth;
+  const breadth=b.sample_size?[b.up+' up',b.down+' down',b.flat+' flat',b.sample_size+'/'+b.basket_size+' covered'].join(' · '):'Breadth unavailable';
+  const cached=result[i].status==='rejected'?' · previous response':'';
+  const rows=data.instruments.map((quote,index)=>{
+   const chart=quote.series?.length>1?'<canvas width="152" height="48" class="monitor-chart" aria-label="Five-minute session price trend" data-index="'+index+'" role="img"></canvas>':'';
+   const range=quote.session_low==null||quote.session_high==null?'—':number(quote.session_low)+'–'+number(quote.session_high);
+   const coverage=data.regular_session_scheduled_now&&quote.bar_end
+    ? (quote.current_session?' · '+Math.floor(quote.bar_age_seconds/60)+' min since bar end':' · prior session')
+    :'';
+   return '<tr><th scope="row">'+esc(quote.name)+'<span class="muted monitor-name">'+esc(quote.symbol)+'</span></th>'+
+    '<td class="num">'+number(quote.last)+'<span class="monitor-name">'+fmtPct(quote.change_pct)+'</span></td>'+
+    '<td>'+chart+'<span class="muted monitor-name">'+range+'</span></td>'+
+    '<td><span class="muted monitor-name">'+esc(quoteLabel(quote)+coverage)+'</span></td></tr>';
+  });
+  return '<article class="panel" data-market="'+code+'">'+
+   '<div class="monitor-head"><h3>'+labels[code]+'</h3><span class="muted">'+breadth+'</span></div>'+
+   '<div class="monitor-table"><table><thead><tr><th scope="col">Instrument</th><th scope="col">Price ('+esc(data.currency)+
+   ')</th><th scope="col">Session range</th><th scope="col">Data as of</th></tr></thead><tbody>'+rows.join('')+
+   '</tbody></table></div><p class="muted monitor-note">'+esc(data.timezone)+' · '+(data.regular_session_scheduled_now?'Scheduled regular hours':'Regular session closed')+
+   ' · Data session '+esc(data.session_date||'—')+' · Checked '+fmtTs(data.generated_at)+cached+'</p></article>';
+ }).join('');
+ host.querySelectorAll('canvas').forEach(canvas=>{
+  const data=marketPanels.get(canvas.closest('article').dataset.market);
+  const quote=data.instruments[Number(canvas.dataset.index)];
+  drawSession(canvas,quote.series,quote.change_pct<0?'#f87171':'#4ade80');
+ });
+}
+
+function showTab(name,btn){
+ document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
+ document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+ document.getElementById('pane-'+name).classList.add('active');
+ if(btn)btn.classList.add('active');
+ refreshAll();
+}
+
+const financialMetricNames={
+ revenue_growth:'Revenue growth',earnings_growth:'Earnings growth',profit_margin:'Net margin',
+ roe:'Return on equity',fcf:'Free cash flow',pe_ratio:'Trailing P/E',forward_pe:'Forward P/E estimate',pb_ratio:'Price / book'
+};
+const holdingNames={
+ promoter_pct:'Promoters',fii_pct:'Foreign institutions',dii_pct:'Domestic institutions',
+ promoter_pledged_pct:'Promoter pledge'
+};
+
+function sourceAnchor(url,label){
+ if(!url)return '';
+ try{
+  const parsed=new URL(url);
+  if(!['https:','http:'].includes(parsed.protocol))return '';
+  return '<a class="source-link" href="'+esc(parsed.href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a>';
+ }catch(_){return ''}
+}
+
+function sourceEntries(items,empty){
+ if(!items.length)return '<p class="muted">'+esc(empty)+'</p>';
+ return '<ul class="evidence-list">'+items.map(item=>
+  '<li>'+sourceAnchor(item.url,item.title)+
+  '<span class="evidence-date">'+esc([item.type?.replaceAll('_',' '),item.status,item.source,item.date].filter(Boolean).join(' · '))+'</span></li>'
+ ).join('')+'</ul>';
+}
+
+function researchEvidence(candidate){
+ const fund=candidate.fundamentals;
+ const fs=Object.entries(fund.metrics).map(([key,value])=>{
+  const formatted=key==='fcf'?Number(value).toLocaleString(undefined,{notation:'compact',maximumFractionDigits:2}):
+   ['pe_ratio','forward_pe','pb_ratio'].includes(key)?Number(value).toFixed(1)+'×':plainPercent(value);
+  return '<div><dt>'+esc(financialMetricNames[key])+'</dt><dd>'+esc(formatted)+'</dd></div>';
+ }).join('');
+ const holding=candidate.ownership;
+ const ownershipFields=Object.entries(holding?.values||{}).map(([key,val])=>{
+  const change=holding.change_pp?.[key];
+  const formatted=Number(val).toFixed(2)+'%'+(change==null?'':' ('+(change>0?'+':'')+Number(change).toFixed(2)+' pp)');
+  return '<div><dt>'+esc(holdingNames[key])+'</dt><dd>'+esc(formatted)+'</dd></div>';
+ }).join('');
+ const pledge=holding?.pledge;
+ const pledgeText=pledge?'<p>Dedicated pledge disclosure '+esc(pledge.date)+
+  ' · '+(pledge.pct_of_promoter==null?'—':esc(pledge.pct_of_promoter)+'% of promoter shares')+
+  ' · '+(pledge.pct_of_total==null?'—':esc(pledge.pct_of_total)+'% of total shares')+
+  ' '+sourceAnchor(pledge.url,'Open disclosure')+'</p>':'';
+ const holdContext=holding?.date?'<p class="muted">Reported '+esc(holding.date)+
+  (holding.prior_date?' · change vs '+esc(holding.prior_date):'')+
+  ' · '+esc(holding.source||'')+' '+sourceAnchor(holding.url,'Filing lookup')+'</p>':'';
+ const briefing=candidate.briefing;
+ const briefNote=briefing?'<p class="shortlist-brief">Cleared the 20-session briefing · P(outperform) '+
+  plainPercent(briefing.p_outperform)+' · modeled net return '+plainPercent(briefing.estimated_net_return)+'</p>':'';
+ return '<div class="stock-evidence">'+briefNote+
+  '<div class="evidence-grid"><div><h4>Fundamentals & valuation</h4><dl>'+fs+'</dl>'+
+  '<p class="muted">'+esc(fund.basis)+(fund.period_end?' · period ended '+esc(fund.period_end):'')+
+  ' · retrieved '+esc(fund.retrieved_at)+' · '+esc(fund.source||'')+' '+sourceAnchor(fund.url,'Provider record')+
+  ' '+sourceAnchor(candidate.filings_url,'Company filings')+'</p></div>'+
+  '<div><h4>Promoters & insiders</h4>'+holdContext+(ownershipFields?'<dl>'+ownershipFields+'</dl>':'')+
+  pledgeText+sourceEntries(candidate.ownership_events,
+   holding?'No linked ownership disclosure in the recent event window.':'No company-linked ownership disclosure in the local evidence store.')+'</div>'+
+  '<div><h4>News & filings</h4>'+sourceEntries(candidate.news,'No matching company news or filing in the last 45 days.')+'</div>'+
+  '<div><h4>Policy & public relationships</h4>'+sourceEntries(candidate.public_exposure,
+   'No sourced company-level policy, procurement, or political relationship in the local records.')+'</div></div>'+
+  '<h4>What could weaken the case</h4><ul class="evidence-list">'+candidate.risks.map(r=>'<li>'+esc(r)+'</li>').join('')+'</ul>'+
+  '</div>';
+}
+
+function shortlistCard(candidate){
+ const symbol=esc(candidate.symbol), name=esc(candidate.name);
+ const status=candidate.briefing?'Briefing-qualified':'Research candidate';
+ const detailKey='stock-evidence-'+esc(candidate.security_id);
+ return '<article class="shortlist-card" data-shortlist-stock="'+symbol+'">'+
+  '<header><div><h3>'+symbol+'</h3><p class="muted">'+name+' · '+esc(candidate.exchange)+'</p></div>'+
+  '<span class="pill'+(candidate.briefing?' qualified':'')+'">'+status+'</span></header>'+
+  '<ul class="stock-why">'+candidate.why.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul>'+
+  '<p class="stock-outlook"><b>What to watch next</b> '+esc(candidate.outlook)+'</p>'+
+  '<p class="muted scan-context">Scanner '+Number(candidate.score).toFixed(1)+'/100 · '+
+  esc(candidate.state.toLowerCase().replaceAll('_',' '))+' · Price '+esc(candidate.price_date)+'</p>'+
+  '<div class="shortlist-actions"><button class="sm" type="button" data-action="inspectStock" data-symbol="'+
+  esc(candidate.provider_symbol||candidate.symbol)+'" data-country="'+esc(candidate.market)+'">Company profile</button></div>'+
+  '<details data-key="'+detailKey+'"><summary>Evidence & risks</summary>'+researchEvidence(candidate)+'</details></article>';
+}
+
+let shortlistRequest=0;
+async function loadShortlist(){
+ const request=++shortlistRequest, market=mkt();
+ const count=document.getElementById('shortlistLimit').value;
+ const status=document.getElementById('shortlistStatus');
+ const list=document.getElementById('shortlistResults');
+ try{
+  const data=await j('/api/research/shortlist?limit='+encodeURIComponent(count)+(market?'&country='+market:''));
+  if(request!==shortlistRequest)return;
+  const total=data.markets.reduce((n,market)=>n+market.candidates.length,0);
+  status.textContent=total+' of '+data.limit+' candidates met the screen';
+  preserveDetails(list,data.markets.map(market=>
+   '<section class="shortlist-group" data-shortlist-market="'+esc(market.market)+'">'+
+   '<div class="shortlist-group-head"><h3>'+esc(marketNames[market.market]||market.market)+'</h3>'+
+   '<span class="muted">'+esc(market.price_date?'Latest price session '+market.price_date:'Price session unavailable')+'</span></div>'+
+   (market.candidates.length?'<div class="shortlist-grid">'+market.candidates.map(shortlistCard).join('')+'</div>':
+    '<div class="empty">'+esc(market.unavailable_reason||'No stocks meet the current price and fundamental checks.')+'</div>')+
+   '</section>').join(''));
+ }catch(e){
+  if(request===shortlistRequest){
+   status.textContent='Shortlist unavailable · '+e.message;
+   list.innerHTML='';
+  }
+ }
+}
+
+async function loadShortlistEngine(){
+ try{
+  const engine=await j('/api/engine');
+  const pill=document.getElementById('engine-pill');
+  pill.textContent=engine.running?'● Scheduler running':'● Scheduler stopped';
+  pill.style.color=engine.running?'#86efac':'#f87171';
+ }catch(_){
+  document.getElementById('engine-pill').textContent='Scheduler status unavailable';
+ }
+}
+
+const marketNames={IN:'India',US:'United States'};
+function selectedMarkets(){return mkt()?[mkt()]:['IN','US']}
+function preserveDetails(host,html){
+ const keys=new Set([...host.querySelectorAll('details[open][data-key]')].map(node=>node.dataset.key));
+ host.innerHTML=html;
+ host.querySelectorAll('details[data-key]').forEach(node=>{node.open=keys.has(node.dataset.key)});
+}
+
+function researchOverview(market,data){
+ const title=esc(marketNames[market]);
+ if(!data)return '<section class="market-research"><h3>'+title+'</h3><p class="muted">Research data unavailable</p></section>';
+ const decisions=data.decisions||[], setups=data.setups||[];
+ const hasLegacy=decisions.some(d=>!d.forecast_inputs?.return_distribution_date && d.expected_return!=null);
+ const counts=Object.entries(decisions.reduce((map,d)=>{
+  map[d.direction]=(map[d.direction]||0)+1;return map;
+ },{})).map(([key,n])=>n+' '+esc(key.toLowerCase())).join(' · ');
+ const decisionRows=decisions.map(d=>{
+  const inputs=d.forecast_inputs||{};
+  const featureDate=inputs.return_distribution_date||inputs.benchmark_probability_date;
+  const validatedInputs=Boolean(featureDate);
+  const sym=esc(d.symbol);
+  const reason=validatedInputs?esc(d.reason||'—'):'Feature dates unavailable for this saved forecast';
+  return '<tr><th scope="row">'+sym+'</th><td>'+esc(d.direction)+'</td><td>'+
+   (validatedInputs?plainPercent(d.p_outperform):'—')+'</td><td>'+
+   (validatedInputs?plainPercent(d.expected_return):'—')+'</td><td>'+
+   (validatedInputs?plainPercent(d.return_q05):'—')+'</td><td>'+
+   (validatedInputs?plainPercent(d.confidence):'—')+'</td><td>'+esc(featureDate||'—')+
+   '</td><td>'+reason+'</td><td><button class="sm" data-action="inspectStock" data-symbol="'+sym+
+   '" data-country="'+market+'">Inspect</button></td></tr>';
+ });
+ function setupTable(rows){
+  if(!rows.length)return '<p class="muted">No scored setups available</p>';
+  return '<div class="table-scroll"><table><thead><tr><th>Symbol</th><th>Score</th><th>State</th><th>Price date</th><th>Scored</th><th>Action</th></tr></thead><tbody>'+
+   rows.map(s=>{
+    const sym=esc(s.symbol);
+    return '<tr><th scope="row">'+sym+'</th><td class="num">'+esc(s.score)+'</td><td class="state-'+esc(s.state)+'">'+esc(s.state.replaceAll('_',' '))+
+     '</td><td>'+esc(s.price_as_of||'—')+'</td><td>'+esc(s.as_of||'—')+
+     '</td><td><button class="sm" data-action="inspectStock" data-symbol="'+sym+'" data-country="'+market+
+     '">Inspect</button> <button class="sm" data-action="toggleWatch" data-symbol="'+sym+'" data-country="'+market+'">Watch</button></td></tr>';
+   }).join('')+'</tbody></table></div>';
+ }
+ return '<section class="market-research" data-research-market="'+market+'"><h3>'+title+'</h3>'+
+  '<details data-key="forecast-'+market+'"><summary>20-session model forecasts'+(decisions.length?' · '+counts:'')+'</summary>'+
+  (decisions.length?'<p class="muted">Forecast snapshot '+esc(decisions[0].as_of)+
+   '. Median and downside are modeled gross returns. Confidence is a model heuristic.'+
+   (hasLegacy?' Some saved forecasts predate feature-date tracking.':'')+
+   '</p><div class="table-scroll"><table><thead><tr><th>Symbol</th><th>Decision</th><th>P(outperform)</th><th>Median</th><th>5th percentile</th><th>Confidence</th><th>Feature date</th><th>Reason</th><th></th></tr></thead><tbody>'+
+   decisionRows.join('')+'</tbody></table></div>':'<p class="muted">No saved 20-session forecasts</p>')+'</details>'+
+  '<h4>Highest-scored scanner setups</h4>'+setupTable(setups.slice(0,5))+
+  (setups.length>5?'<details data-key="setups-'+market+'"><summary>More scanner setups</summary>'+setupTable(setups.slice(5))+'</details>':'')+
+  '</section>';
+}
+
+async function loadAiStatus(){
+ const pill=document.getElementById('ai-pill');
+ try{
+  const info=await j('/api/ai/status');
+  const label=!info.enabled?'Ollama disabled':!info.reachable?'Ollama offline':
+   info.news_processing==='rule_based'?'Ollama model missing':'Ollama ready';
+  pill.textContent=label;
+  pill.classList.toggle('muted',info.news_processing==='rule_based');
+  document.getElementById('aiProcessing').textContent=info.news_processing==='rule_based'
+   ? label+' · News uses deterministic classification'
+   : label+' · Eligible news can use local inference';
+  const roles={news_and_explanations:'News extraction and optional CLI explanations',
+   deep_event_extraction:'Deep extraction for selected material news',
+   embedding_configuration:'Configured embedding model'};
+  reportTable('aiModels',['Purpose','Configured model','Installation'],
+   Object.entries(info.models).map(([role,model])=>[roles[role],model.name,
+    model.installed==null?'Unchecked':model.installed?'Installed':'Missing']));
+  const batch=info.last_batch;
+  document.getElementById('aiBatch').textContent=batch
+   ?'Last extraction batch · '+fmtTs(info.last_batch_at)+' · '+(batch.llm_ok||0)+' classified by Ollama · '+
+    (batch.deep_ok||0)+' deep extractions · '+(batch.fallback||0)+' rule-only items'+
+    ((batch.llm_fail||0)?' · '+batch.llm_fail+' Ollama failures':'')
+   :'No extraction checkpoint recorded';
+ }catch(e){
+  pill.textContent='Ollama status unavailable';
+  document.getElementById('aiProcessing').textContent=e.message;
+ }
+}
+
+async function loadOverview(){
+ const m=mkt(), markets=selectedMarkets();
+ const query=m?'?country='+m:'';
+ const [h,w]=await Promise.all([j('/api/overview'+query),j('/api/workers')]);
+ if(m!==mkt())return;
+ const pill=document.getElementById('engine-pill');
+ pill.textContent=w.engine?.running?'● Scheduler running':'● Scheduler stopped';
+ pill.style.color=w.engine?.running?'#86efac':'#f87171';
+ const sy=w.system||{};
+ document.getElementById('sysline').textContent=sy.ram_percent!=null
+  ?'CPU '+sy.cpu_percent+'% · RAM '+sy.ram_used_gb+'/'+sy.ram_total_gb+'GB · Unprocessed news '+w.unprocessed_news
+  :'Unprocessed news '+(w.unprocessed_news??0);
+ const metrics={
+  'Active listings':h.counts.securities,'Score records':h.counts.scores,
+  'Signal records · 24h':h.counts.signals_24h,'Recorded events':h.counts.events,
+  'Forecast records':h.counts.predictions,'Open alerts · all markets':w.open_alerts
+ };
+ document.getElementById('kpis').innerHTML=Object.entries(metrics).map(([label,n])=>
+  '<div class="card"><div class="kpi-lbl">'+esc(label)+'</div><div class="kpi-val">'+esc(Number(n).toLocaleString())+'</div></div>').join('');
+ document.getElementById('workers').innerHTML='<table><tr><th>Worker</th><th>Status</th><th>Last run</th><th>Runs</th><th>Error</th><th></th></tr>'+
+  (w.workers||[]).map(x=>'<tr><td><b>'+esc(x.worker)+'</b></td><td>'+esc(x.status)+(x.stale?' <b class="neg">STALE</b>':'')+
+   '</td><td class="muted">'+fmtTs(x.last_run_at)+'</td><td class="num">'+esc(x.run_count)+'</td><td class="muted">'+
+   esc(x.last_error||'')+'</td><td><button class="sm" data-action="runWorker" data-id="'+esc(x.worker)+'">Run</button></td></tr>').join('')+'</table>';
+ const [briefings,regimes,verdicts,research]=await Promise.all([
+  Promise.all(markets.map(mk=>j('/api/briefing?market='+mk).catch(e=>({market:mk,error:e.message})))),
+  j('/api/regime?latest_only=true'+(m?'&country='+m:'')).catch(()=>null),
+  Promise.all(markets.map(mk=>j('/api/intelligence/verdicts?market='+mk+'&days=7').catch(()=>null))),
+  Promise.all(markets.map(mk=>j('/api/recommendations?latest_only=true&horizon=20d&limit=100&country='+mk).catch(()=>null)))
+ ]);
+ if(m!==mkt())return;
+ preserveDetails(document.getElementById('briefing'),briefings.map(b=>{
+  const name=esc(marketNames[b.market]);
+  if(b.error)return '<div class="empty">'+name+' · '+esc(b.error)+'</div>';
+  const r=b.recommendation;
+  const featureDate=b.as_of||r?.evidence?.forecast_inputs?.return_distribution_date;
+  const result=r?'<b class="pos">'+esc(r.symbol)+'</b> · '+esc(r.direction)+
+    ' · P(outperform) '+plainPercent(r.p_outperform??r.p_up)+
+    ' <button class="sm" data-action="inspectStock" data-symbol="'+esc(r.symbol)+'" data-country="'+esc(b.market)+'">Inspect</button>'
+   :'<b class="state-WATCH">No recommendation</b>';
+  return '<div class="card" style="display:block;margin-bottom:8px"><b>'+name+'</b> · '+result+
+   '<div class="muted">'+esc(b.n_qualified??0)+' qualified / '+esc(b.screened??0)+' screened · Saved '+fmtTs(b.saved_at)+
+   (featureDate?' · Feature date '+esc(featureDate):'')+'</div>'+briefingEvidence(b)+'</div>';
+ }).join(''));
+ reportTable('regime',['Market','Regime','Price date','Computed','Rule score'],
+  (regimes||[]).map(r=>[marketNames[r.market]||r.market,r.regime.replaceAll('_',' '),r.price_as_of,r.as_of,r.confidence]));
+ document.getElementById('verdictsum').innerHTML=verdicts.map((vs,i)=>{
+  const bits=Object.entries(vs?.distribution||{}).map(([key,n])=>'<span class="pill">'+esc(key.replaceAll('_',' '))+' '+esc(n)+'</span>').join(' ');
+  return '<div style="margin-bottom:6px"><b>'+esc(marketNames[markets[i]])+'</b> · '+(vs?esc(vs.n_verdicts)+' assessed':'Unavailable')+
+   (bits?'<div>'+bits+'</div>':'')+'</div>';
+ }).join('');
+ preserveDetails(document.getElementById('recs'),markets.map((mk,i)=>researchOverview(mk,research[i])).join(''));
+}
+
+async function runBriefing(market){
+ const msg=document.getElementById('briefMsg');
+ msg.textContent=`Training ${market} briefing & ML decisions in background…`;
+ try{
+  await j('/api/briefing/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({market})});
+  msg.textContent=market+' briefing queued. Progress is available in Workers.';
+  setTimeout(loadOverview,15000);
+ }catch(e){msg.textContent='Briefing failed: '+e.message}
+}
+
+async function runWorker(name){
+ try{
+  await j(`/api/workers/${encodeURIComponent(name)}/run`,{method:'POST'});
+  setTimeout(loadOverview,1500);
+ }catch(e){alert('Failed: '+e.message)}
+}
+
+async function loadStocks(){
+ const m=mkt();
+ const q=(document.getElementById('stockQ')?.value||'').trim();
+ const priced=document.getElementById('pricedOnly')?.checked?'true':'false';
+ const query='/api/stocks?limit=80'+(m?'&country='+m:'');
+ const [rows,watched]=await Promise.all([
+  j(query+'&priced_only='+priced+(q?'&q='+encodeURIComponent(q):'')).catch(()=>[]),
+  j(query+'&watched_only=true').catch(()=>[]),
+ ]);
+ if(m!==mkt()||q!==document.getElementById('stockQ').value.trim())return;
+ document.getElementById('watchlist').innerHTML=watched.length
+  ?'<table><tr><th>Symbol</th><th>Mkt</th><th>Daily close</th><th>Price date</th><th>1D</th><th>20D</th><th>Score</th><th>State</th><th>Signals</th><th>Actions</th></tr>'+
+    watched.map(r=>`<tr><td><b>${esc(r.symbol)}</b> <span class="muted">${esc((r.name||'').slice(0,24))}</span></td><td>${esc(r.country)}</td><td class="num">${r.last_close??'—'}</td><td class="muted">${esc(r.last_date||'—')}</td><td>${fmtPct(r.change_1d_pct)}</td><td>${fmtPct(r.ret_20d_pct)}</td><td class="num">${r.score??'—'}</td><td class="state-${esc(r.state)}">${esc(r.state||'—')}</td><td class="num">${r.signal_count}</td><td><button class="sm primary" data-action="inspectStock" data-symbol="${esc(r.symbol)}" data-country="${esc(r.country)}">Inspect</button> <button class="sm" data-action="toggleWatch" data-symbol="${esc(r.symbol)}" data-country="${esc(r.country)}">Unwatch</button></td></tr>`).join('')+'</table>'
+  :'<div class="empty">No stocks in background watchlist yet — add a ticker above or click <b>Watch</b> on any stock below.</div>';
+
+ document.getElementById('stocksTable').innerHTML=rows.length
+  ?'<table><tr><th>Symbol</th><th>Name</th><th>Mkt</th><th>Daily close</th><th>Price date</th><th>1D</th><th>20D</th><th>Bars</th><th>Score</th><th>State</th><th>Signals</th><th>Actions</th></tr>'+
+    rows.map(r=>`<tr><td><b>${esc(r.symbol)}</b></td><td class="muted">${esc((r.name||'').slice(0,28))}</td><td>${esc(r.country)}</td><td class="num">${r.last_close??'—'}</td><td class="muted">${esc(r.last_date||'—')}</td><td>${fmtPct(r.change_1d_pct)}</td><td>${fmtPct(r.ret_20d_pct)}</td><td class="num">${r.bars}</td><td class="num">${r.score??'—'}</td><td class="state-${esc(r.state)}">${esc(r.state||'—')}</td><td class="num">${r.signal_count}</td><td><button class="sm primary" data-action="inspectStock" data-symbol="${esc(r.symbol)}" data-country="${esc(r.country)}">Inspect</button> <button class="sm" data-action="toggleWatch" data-symbol="${esc(r.symbol)}" data-country="${esc(r.country)}">${r.watched?'Watching':'+ Watch'}</button></td></tr>`).join('')+'</table>'
+  :'<div class="empty">No matching stocks found. Try unchecking "Priced only" or searching a ticker.</div>';
+}
+
+async function addWatch(){
+ const sym=(document.getElementById('watchSym').value||'').trim().toUpperCase();
+ const country=document.getElementById('watchMkt').value;
+ const msg=document.getElementById('watchMsg');
+ if(!sym){msg.textContent='Enter ticker';return}
+ msg.textContent='Adding…';
+ try{
+  await toggleWatch(sym,country,true);
+  document.getElementById('watchSym').value='';
+  msg.textContent=`Watching ${sym}`;
+ }catch(e){msg.textContent=e.message}
+}
+
+async function toggleWatch(symbol,country,forceAdd){
+ const payload={symbol,country};
+ if(forceAdd)payload.watched=true;
+ await j('/api/watchlists/default/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ await loadStocks();
+}
+
+let companyRequest=0;
+async function inspectStock(symbol,country){
+ const request=++companyRequest;
+ showTab('stocks',document.getElementById('tab-stocks'));
+ const el=document.getElementById('inspector');
+ el.style.display='block';
+ el.innerHTML=`<div class="muted">Loading quote and research for <b>${esc(symbol)}</b> (${esc(country)})…</div>`;
+ try{
+  const d=await j(`/api/company/${encodeURIComponent(symbol)}?market=${encodeURIComponent(country)}&live=true`);
+  if(request!==companyRequest)return;
+  const p=d.price||{};const q=p.live_quote||{};const sc=d.score||{};const f=d.fundamentals||{};const ow=d.ownership||{};
+  const comps=Object.entries(sc.components||{}).map(([k,v])=>`<div class="comp-row"><span style="width:120px">${esc(k)}</span><div class="comp-bar"><div class="comp-fill" style="width:${Math.min(100,Math.max(0,Number(v)||0))}%"></div></div><span class="num" style="width:42px;text-align:right">${Number(v).toFixed(1)}</span></div>`).join('');
+  el.innerHTML=`
+   <div class="toolbar" style="justify-content:space-between">
+    <div><b style="font-size:1.1rem">${esc(d.security.symbol)}</b> <span class="muted">${esc(d.security.name)} · ${esc(d.security.country)}/${esc(d.security.exchange)}${d.security.sector?' · '+esc(d.security.sector):''}</span></div>
+    <div>
+     <select id="inspHor"><option value="swing">swing (20d)</option><option value="medium">medium (60d)</option><option value="long">long (126d)</option></select>
+     <button class="primary sm" data-action="assessCompanyVerdict" data-symbol="${esc(d.security.symbol)}" data-country="${esc(d.security.country)}">Assess Verdict</button>
+     <button class="sm" data-action="toggleWatch" data-symbol="${esc(d.security.symbol)}" data-country="${esc(d.security.country)}">${d.watched?'Unwatch':'+ Watch'}</button>
+     <button class="sm" onclick="document.getElementById('inspector').style.display='none'">Close</button>
+    </div>
+   </div>
+   <div class="grid2">
+    <div class="card">
+     <b>Price & Market</b>
+     <div>${q.last!=null?'Last bar':'Daily close'}: <b>${number(q.last??p.last_close)}</b> ${d.security.country==='US'?'USD':'INR'} · 1D: ${fmtPct(q.last!=null?q.change_pct:p.change_1d_pct)} · 20D: ${fmtPct(p.ret_20d_pct)} · 60D: ${fmtPct(p.ret_60d_pct)}</div>
+     <div class="muted" style="margin-top:4px">Stored adjusted daily close ${number(p.last_close)} · ${esc(p.last_date||'—')} · ${p.bars??0} daily bars ${q.last!=null?' · '+esc(quoteLabel(q))+' · Yahoo Finance':''}</div>
+     <div style="margin-top:10px"><b>Score:</b> ${sc.score??'—'} <span class="state-${esc(sc.state)}">${esc(sc.state||'UNSCORED')}</span> <span class="muted">${esc(sc.as_of||'')} ${sc.price_as_of?'· price '+esc(sc.price_as_of):''}</span></div>
+     ${comps||'<div class="muted">No score components yet</div>'}
+    </div>
+    <div class="card">
+     <b>Fundamentals & Ownership</b>
+     <div style="margin-top:4px">P/E: <b>${f.pe_ratio!=null?Number(f.pe_ratio).toFixed(1):'—'}</b> · P/B: <b>${f.pb_ratio!=null?Number(f.pb_ratio).toFixed(1):'—'}</b> · ROE: <b>${f.roe!=null?(Number(f.roe)*100).toFixed(1)+'%':'—'}</b>${f.roce!=null?` · ROCE: <b>${(Number(f.roce)*100).toFixed(1)}%</b>`:''} · Margin: <b>${f.profit_margin!=null?(Number(f.profit_margin)*100).toFixed(1)+'%':'—'}</b> · D/E: <b>${f.debt_equity!=null?Number(f.debt_equity).toFixed(2):'—'}</b></div>
+     <div style="margin-top:6px">${ow.pattern_date?(d.security.country==='US'?`Ownership (${esc(ow.pattern_date)}): Insider <b>${ow.promoter_pct??'—'}%</b> · Institutional <b>${ow.fii_pct??'—'}%</b> · Public <b>${ow.public_pct??'—'}%</b>`:`Shareholding (${esc(ow.pattern_date)}): Promoter <b>${ow.promoter_pct??'—'}%</b> · FII <b>${ow.fii_pct??'—'}%</b> · DII <b>${ow.dii_pct??'—'}%</b> · Pledged <b>${ow.promoter_pledged_pct??(d.pledges&&d.pledges[0]?d.pledges[0].pct_of_promoter:'—')}%</b>`):'<span class="muted">No ownership snapshot</span>'}</div>
+     <div id="inspVerdict" style="margin-top:8px">${d.verdict?verdictEvidence(d.verdict):'<span class="muted">Assess Verdict to see the company evidence</span>'}</div>
+     <div style="margin-top:8px"><b>Signals (${(d.signals||[]).length}):</b> ${(d.signals||[]).map(s=>`<span class="pill">${esc(s.signal_type)}: ${s.signal_value} (${esc(s.direction)})</span>`).join(' ')||'<span class="muted">none</span>'}</div>
+    </div>
+   </div>
+   ${(d.events||[]).length?`<h2 style="margin-top:10px">Linked Events</h2><table><tr><th>Type</th><th>Headline</th><th>Mat</th><th>Date</th></tr>${d.events.slice(0,6).map(e=>`<tr><td>${esc(e.type)}</td><td>${esc(e.headline)}</td><td>${e.materiality}</td><td class="muted">${fmtTs(e.published_at)}</td></tr>`).join('')}</table>`:''}
+   <div id="inspGraph" class="muted" style="margin-top:8px">Loading knowledge graph…</div>
+  `;
+  j(`/api/graph/company/${encodeURIComponent(d.security.symbol)}?market=${encodeURIComponent(d.security.country)}`).then(g=>{
+   if(request!==companyRequest)return;
+   const elG=document.getElementById('inspGraph');
+   if(!elG)return;
+   const peers=(g.sector_peers||[]).slice(0,8).map(p=>`<span class="pill">${esc(p)}</span>`).join(' ');
+   const macro=(g.macro_exposures||[]).map(m=>`${esc(m.driver)} (${esc(m.rel_type)}, conf=${m.confidence})`).join(' · ');
+   const edges=(g.edges||[]).slice(0,5).map(e=>`${esc(e.rel_type)} → <b>${esc(e.target_label)}</b> (${esc(e.source)}, ${esc(e.effective_date)})`).join('<br>');
+   elG.innerHTML=`<b>Temporal Knowledge Graph</b> (${g.graph_stats?.nodes||0} nodes, ${g.graph_stats?.edges||0} edges)`+
+    (peers?`<div style="margin-top:4px">Sector peers: ${peers}</div>`:'')+
+    (macro?`<div style="margin-top:4px">Macro/cross-market: ${macro}</div>`:'')+
+    (edges?`<div style="margin-top:4px">${edges}</div>`:'');
+  }).catch(()=>{});
+ }catch(e){if(request===companyRequest)el.innerHTML=`<div class="neg">Failed to load ${esc(symbol)}: ${esc(e.message)}</div>`}
+}
+
+async function assessCompanyVerdict(sym,market){
+ const el=document.getElementById('inspVerdict');
+ const hor=document.getElementById('inspHor')?.value||'swing';
+ el.innerHTML='<span class="muted">Assessing multi-domain verdict…</span>';
+ try{
+  const d=await j('/api/intelligence/verdict/assess',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol:sym,market,horizon:hor})});
+  el.innerHTML=verdictEvidence(d);
+ }catch(e){el.innerHTML=`<span class="neg">${esc(e.message)}</span>`}
+}
+
+async function loadSignalsTab(){
+ const m=mkt(), state=document.getElementById('scoreState').value, rankCat=document.getElementById('rankCategory')?.value||'horizon:20d';
+ const rankMkt=m||'IN';
+ const [sg,sc,rk,lb]=await Promise.all([
+  j('/api/signals?limit=50'+(m?'&country='+m:'')).catch(()=>[]),
+  j('/api/scores?limit=30&latest_only=true'+(m?'&country='+m:'')+(state?'&state='+state:'')).catch(()=>[]),
+  j(`/api/rankings?market=${encodeURIComponent(rankMkt)}&category=${encodeURIComponent(rankCat)}&limit=25`).catch(()=>null),
+  j('/api/ml/leaderboard'+(m?'?market='+m:'')).catch(()=>null),
+ ]);
+ if(m!==mkt()||state!==document.getElementById('scoreState').value)return;
+ document.getElementById('signalsTable').innerHTML=sg.length
+  ?'<table><tr><th>Symbol</th><th>Mkt</th><th>Signal</th><th>Dir</th><th>Value</th><th>Conf</th><th>Horizon</th><th>Available</th><th>Explanation</th></tr>'+
+    sg.map(x=>`<tr><td><b>${esc(x.symbol||x.security_id)}</b></td><td>${esc(x.country||'')}</td><td>${esc(x.signal_type)}</td><td class="${x.direction==='long'?'pos':'muted'}">${esc(x.direction)}</td><td class="num">${x.signal_value??'—'}</td><td class="num">${x.confidence??'—'}</td><td>${esc(x.time_horizon||'')}</td><td>${fmtTs(x.available_at)}</td><td class="muted">${esc((x.explanation||'').slice(0,95))}</td></tr>`).join('')+'</table>'
+  :'<div class="empty">No signals emitted yet — SignalSynthesisWorker runs every 5 minutes or trigger it in Workers.</div>';
+
+ document.getElementById('scores').innerHTML='<table><tr><th>Symbol</th><th>Mkt</th><th>Score</th><th>State</th><th>Regime</th><th>Scored</th><th>Price date</th></tr>'+
+  sc.map(x=>`<tr><td><a href="#" style="color:#7dd3fc" data-action="inspectStock" data-symbol="${esc(x.symbol)}" data-country="${esc(x.country)}"><b>${esc(x.symbol)}</b></a></td><td>${esc(x.country)}</td><td class="score">${x.score}</td><td class="state-${esc(x.state)}">${esc(x.state)}</td><td>${esc(x.regime||'')}</td><td>${esc(x.as_of)}</td><td>${esc(x.price_as_of||'—')}</td></tr>`).join('')+'</table>';
+
+ const rkEl=document.getElementById('rankingsTable');
+ const rkMeta=document.getElementById('rankMeta');
+ if(rkEl&&rk){
+  const items=rk.items||[];
+  if(rkMeta)rkMeta.textContent=items.length?`${rk.market} · ${items[0].n_scored||items.length} evaluated · ${rk.as_of||''}`:'Not materialized yet';
+  rkEl.innerHTML=items.length
+   ?'<table><tr><th>#</th><th>Symbol</th><th>Score</th><th>Regime</th></tr>'+
+     items.map(x=>`<tr><td class="num">${x.rank}</td><td><a href="#" style="color:#7dd3fc" data-action="inspectStock" data-symbol="${esc(x.symbol)}" data-country="${esc(x.market)}"><b>${esc(x.symbol)}</b></a></td><td class="score">${x.score}</td><td>${esc(x.regime||'—')}</td></tr>`).join('')+'</table>'
+   :'<div class="empty">Run ScoringWorker to populate full-market rankings.</div>';
+ }
+ const lbEl=document.getElementById('leaderboardTable');
+ if(lbEl&&lb){
+  const runs=lb.runs||[];
+  lbEl.innerHTML=runs.length
+   ?'<table><tr><th>Model</th><th>Task</th><th>Horizon</th><th>Universe</th><th>Rank IC</th><th>NDCG@10</th><th>AUC / P@10</th><th>Created</th></tr>'+
+     runs.map(r=>{const mt=r.metrics||{};return `<tr><td><b>${esc(r.model_name)}</b></td><td>${esc(r.task)}</td><td>${esc(r.horizon)}</td><td>${esc(r.universe)}</td><td class="num">${mt.rank_ic_mean??'—'}</td><td class="num">${mt.ndcg_10??'—'}</td><td class="num">${mt.auc??mt.precision_10??'—'}</td><td class="muted">${fmtTs(r.created_at)}</td></tr>`;}).join('')+'</table>'
+   :'<div class="empty">No ML benchmark runs recorded yet.</div>';
+ }
+ loadAlphaAndPortfolio(rankMkt,rankCat);
+}
+
+async function loadAlphaAndPortfolio(market,category){
+ const [al,ch,pf]=await Promise.all([
+  j('/api/alpha-lab?limit=20&market='+encodeURIComponent(market)).catch(()=>null),
+  j('/api/champion?market='+encodeURIComponent(market)).catch(()=>null),
+  j(`/api/portfolio/simulate?market=${encodeURIComponent(market)}&category=${encodeURIComponent(category)}&top_k=10`).catch(()=>null),
+ ]);
+ const chEl=document.getElementById('championBox');
+ if(chEl&&ch){
+  const c=ch.governance?.champion||{};
+  const w=ch.weights?.weights||{};
+  const wTxt=Object.entries(w).map(([k,v])=>`${k}: ${(v*100).toFixed(0)}%`).join(', ');
+  chEl.innerHTML=`Champion: <b>${esc(c.name||'none')}</b> (${esc(ch.governance?.reason||'')})`+(wTxt?`<br>OOF weights: ${esc(wTxt)}`:'');
+ }
+ const alEl=document.getElementById('alphaLabTable');
+ if(alEl&&al){
+  const cands=al.candidates||[];
+  alEl.innerHTML=cands.length
+   ?'<table><tr><th>Candidate</th><th>Status</th><th>Rank IC</th><th>NDCG@10</th></tr>'+
+     cands.slice(0,10).map(c=>{const mt=c.metrics||{};return `<tr><td>${esc(c.name)}</td><td class="${c.status==='APPROVED'?'pos':'muted'}">${esc(c.status)}</td><td class="num">${mt.rank_ic_mean??mt.wf_auc??'—'}</td><td class="num">${mt.ndcg_10??'—'}</td></tr>`;}).join('')+'</table>'
+   :'<div class="empty">Click Run Alpha Cycle to run bounded hypothesis discovery.</div>';
+ }
+ const pfEl=document.getElementById('portfolioSimBox');
+ const pfMeta=document.getElementById('portMeta');
+ if(pfEl&&pf){
+  if(pf.error){
+   if(pfMeta)pfMeta.textContent='';
+   pfEl.innerHTML=`<div class="muted">${esc(pf.error)}</div>`;
+  }else{
+   if(pfMeta)pfMeta.textContent=`${pf.market} · ${pf.n_holdings} holdings · ${pf.lookback_days}d`;
+   pfEl.innerHTML=`<div>Gross Ret: <b>${plainPercent(pf.gross_ann_return)}</b> · Net Est: <b>${plainPercent(pf.net_ann_return_est)}</b> · Vol: <b>${plainPercent(pf.ann_volatility)}</b> · Sharpe: <b>${pf.sharpe_gross??'—'}</b> · MaxDD: <b>${plainPercent(pf.max_drawdown)}</b></div>`+
+    '<table><tr><th>#</th><th>Symbol</th><th>Sector</th><th>Weight</th><th>Ann Vol</th></tr>'+
+    (pf.holdings||[]).map(h=>`<tr><td class="num">${h.rank}</td><td><b>${esc(h.symbol)}</b></td><td class="muted">${esc(h.sector)}</td><td class="num">${(h.weight*100).toFixed(1)}%</td><td class="num">${plainPercent(h.ann_vol)}</td></tr>`).join('')+'</table>';
+  }
+ }
+}
+
+async function triggerAlphaLab(){
+ const chEl=document.getElementById('championBox');
+ if(chEl)chEl.textContent='Queued Alpha Discovery cycle…';
+ await j('/api/alpha-lab/run',{method:'POST'}).catch(e=>{if(chEl)chEl.textContent=e.message;});
+}
+
+const outcomeLabels={
+ hit:'Correct',miss:'Incorrect',pending:'Pending',void:'Void',expired:'Expired',
+ no_direction:'No directional call',duplicate:'Duplicate · excluded',legacy_unverified:'Legacy · unverified'
+};
+
+async function loadPredictionOutcomes(){
+ const m=mkt(), filter=document.getElementById('predictionOutcome').value;
+ const symbol=document.getElementById('predictionSymbol').value.trim();
+ const market=(m?'&country='+m:'')+(symbol?'&symbol='+encodeURIComponent(symbol):'');
+ const q=filter==='hit'||filter==='miss'?'&outcome='+filter:filter?'&status='+filter:'';
+ const summary=document.getElementById('predictionSummary');
+ try{
+  const [rows,stats]=await Promise.all([
+   j('/api/predictions?limit=50'+market+q),
+   j('/api/predictions/metrics?'+market.slice(1))
+  ]);
+  if(m!==mkt()||filter!==document.getElementById('predictionOutcome').value)return;
+  summary.textContent=stats.n
+   ? stats.hits+' correct · '+stats.misses+' incorrect · '+stats.pending+' pending'
+   : 'No verified outcomes yet · '+stats.pending+' pending';
+  if(stats.duplicates)summary.textContent+=' · '+stats.duplicates+' duplicate records excluded';
+  if(stats.legacy_evaluated)summary.textContent+=' · '+stats.legacy_evaluated+' legacy evaluations';
+  reportTable('preds',
+   ['Symbol','Market','Model','Horizon','Issued','Result','Entry → exit','Actual','Benchmark','Excess'],
+   rows.map(r=>[r.symbol,r.country,r.model,r.horizon_sessions?r.horizon_sessions+' sessions':r.horizon,r.created_at.slice(0,10),
+    outcomeLabels[r.outcome]||r.outcome,r.entry_date&&r.exit_date?r.entry_date+' → '+r.exit_date:'—',
+    plainPercent(r.actual_return),plainPercent(r.benchmark_return),plainPercent(r.excess_return)]));
+  if(!rows.length)document.getElementById('preds').textContent='No forecasts match this filter.';
+ }catch(e){
+  if(m===mkt()&&filter===document.getElementById('predictionOutcome').value){
+   summary.textContent='Forecast outcomes unavailable. '+e.message;
+  }
+ }
+}
+function plainPercent(fraction){
+ if(fraction==null)return '—';
+ return (100*Number(fraction)).toFixed(2)+'%';
+}
+function researchValue(value){
+ if(value==null)return '—';
+ if(typeof value==='object')return JSON.stringify(value);
+ return String(value);
+}
+function verdictEvidence(d){
+ const domains=Object.entries(d.domain_assessments||{});
+ const fields=(items)=> (items||[]).map(item=>'<li>'+esc(researchValue(item))+'</li>').join('');
+ const reasons=fields(d.reasons), missing=fields(d.missing_info);
+ const conflicts=(d.conflicts||[]).map(c=>'<li>'+esc(c.detail||researchValue(c))+'</li>').join('');
+ return '<b>'+esc(d.verdict)+'</b> · '+esc(d.horizon_label)+' · confidence '+plainPercent(d.confidence)+
+  ' · '+esc(d.as_of_date||'')+
+  (reasons?'<h3>Why this verdict</h3><ul>'+reasons+'</ul>':'')+
+  (conflicts?'<h3>Conflicting evidence</h3><ul>'+conflicts+'</ul>':'')+
+  (missing?'<h3>Missing evidence</h3><ul>'+missing+'</ul>':'')+
+  (d.invalidation&&Object.keys(d.invalidation).length?'<h3>Invalidation</h3><p>'+esc(researchValue(d.invalidation))+'</p>':'')+
+  domains.map(([key,v])=>'<details><summary>'+esc(key)+' · '+esc(v.direction)+' · confidence '+plainPercent(v.confidence)+'</summary>'+
+   (v.evidence?.length?'<ul>'+fields(v.evidence)+'</ul>':'')+
+   (v.limitations?.length?'<ul>'+fields(v.limitations)+'</ul>':'')+'</details>').join('');
+}
+
+function briefingEvidence(b){
+ const r=b.recommendation;
+ const gates=Object.entries(b.gate_funnel||{}).map(([gate,count])=>
+  '<li>'+esc(gate)+' · '+esc(count.fail)+' failed of '+esc(b.screened)+'</li>').join('');
+ const gateThreshold=b.config?.min_p_up==null?'':'<p>Minimum P(outperform) '+plainPercent(b.config.min_p_up)+
+  ' · Minimum estimated net return '+plainPercent(b.config.min_expected_net)+'</p>';
+ const reasons=(b.why||[]).filter(x=>!gates||!x.includes('candidates failed')).map(x=>'<li>'+esc(x)+'</li>').join('');
+ const misses=(b.near_misses||[]).map(n=>'<li><b>'+esc(n.symbol)+'</b> · '+esc(n.direction)+
+   ' · P(outperform) '+plainPercent(n.p_up)+' · '+
+   esc((n.gate_details||[]).map(x=>x.reason).join(' · ')||(n.failed_gates||[]).join(', '))+'</li>').join('');
+ const evidence=r?'<p>'+esc(r.direction_reason||'')+'</p><p>Modeled gross return '+plainPercent(r.expected_return)+
+   ' · Estimated net return '+plainPercent(r.expected_net_return)+' · Estimated round-trip cost '+plainPercent(r.round_trip_cost_assumption)+
+   ' · Downside quantile '+plainPercent(r.expected_shortfall_q05)+' · Confidence '+plainPercent(r.confidence)+'</p>':
+   (reasons?'<ul>'+reasons+'</ul>':'');
+ const metrics=b.meta?.oof_metrics;
+ return '<details data-key="briefing-'+esc(b.market)+'"><summary>'+ (r?'Why this recommendation':'Why no candidate qualified')+
+  '</summary>'+evidence+gateThreshold+(gates?'<h3>Qualification checks</h3><ul>'+gates+'</ul>':'')+
+  (misses?'<h3>Closest candidates</h3><ul>'+misses+'</ul>':'')+
+  (metrics?.auc!=null?'<p>Historical holdout AUC '+Number(metrics.auc).toFixed(3)+' · '+esc(metrics.n_eval)+' validation rows</p>':'')+
+  '</details>';
+}
+
+async function loadIntelTab(){
+ const m=mkt();
+ const [isum,ins,ev,al,docs,ir,surv]=await Promise.all([
+  j('/api/intelligence/summary?hours=48'+(m?'&market='+m:'')).catch(()=>null),
+  j('/api/intelligence/insider/summary?days=7&market='+(m||'IN')).catch(()=>null),
+  j('/api/events?limit=25&min_materiality=0.35'+(m?'&country='+m:'')).catch(()=>[]),
+  j('/api/alerts?unacknowledged_only=true&limit=25').catch(()=>[]),
+  j('/api/documents?limit=10'+(m?'&country='+m:'')).catch(()=>[]),
+  j('/api/intelligence/ir-sources'+(m?'?market='+m:'')).catch(()=>null),
+  j('/api/surveillance?days=14'+(m?'&market='+m:'')).catch(()=>null),
+ ]);
+ if(m!==mkt())return;
+ if(isum){
+  const groups=isum.groups||{};
+  document.getElementById('intel').innerHTML=`<div class="muted" style="margin-bottom:6px">${isum.n_events} events · verified ${isum.n_verified}/${isum.n_events}</div>`+
+   (Object.entries(groups).map(([g,evs])=>`<div class="card" style="display:block;margin-bottom:6px"><b>${esc(g)}</b> ×${evs.length}<div class="muted">${evs.slice(0,3).map(e=>`• ${esc(e.headline).slice(0,110)} <i>(${esc(e.verification)})</i>`).join('<br>')}</div></div>`).join('')||'<span class="muted">none in window</span>');
+ }
+ if(ins){
+  document.getElementById('insider').innerHTML=`<div class="muted">${esc(ins.market)} · ${ins.days}d: ${ins.n_events} events (${ins.n_buy_side} buy / ${ins.n_sell_side} sell)</div>`+
+   ((ins.top||[]).length?'<table><tr><th>Type</th><th>Headline</th><th>Mat</th></tr>'+(ins.top||[]).map(e=>`<tr><td>${esc(e.type)}</td><td>${esc(e.headline).slice(0,95)}</td><td>${e.materiality}</td></tr>`).join('')+'</table>':'');
+ }
+ document.getElementById('alerts').innerHTML=al.length
+  ?'<table><tr><th>Severity</th><th>Title</th><th>Time</th><th></th></tr>'+
+    al.map(x=>`<tr><td>${esc(x.severity)}</td><td>${esc(x.title).slice(0,95)}</td><td class="muted">${fmtTs(x.created_at)}</td><td><button class="sm" data-action="ackAlert" data-id="${esc(x.alert_id)}">Ack</button></td></tr>`).join('')+'</table>'
+  :'<div class="muted">No unacknowledged alerts</div>';
+
+ document.getElementById('events').innerHTML='<table><tr><th>Type</th><th>Headline</th><th>Mkt</th><th>Mat</th><th>Conf</th></tr>'+
+  ev.map(x=>`<tr><td>${esc(x.type)}</td><td>${esc(x.headline).slice(0,120)}</td><td>${esc(x.country||'')}</td><td class="num">${x.materiality}</td><td class="num">${x.confidence}</td></tr>`).join('')+'</table>';
+
+ reportTable('docs', ['Title','Source','Retrieved'], docs.map(x=>[x.title,x.source,fmtTs(x.retrieved_at)]));
+ reportTable('irsrc',['Symbol','Market','Source','Status'],(ir?.sources||[]).map(x=>[x.symbol,x.market,x.name||x.url,x.enabled?'Enabled':'Paused']));
+ const survEl=document.getElementById('surveillanceBox');
+ if(survEl&&surv){
+  const cl=(surv.insider_clusters||[]).slice(0,10);
+  const sp=(surv.volume_key_moments||[]).slice(0,10);
+  survEl.innerHTML=`<div class="grid2"><div><b>Insider/Promoter Clusters (${cl.length})</b>`+
+   (cl.length?'<table><tr><th>Symbol</th><th>Filings</th><th>Buy/Sell</th><th>Types</th></tr>'+cl.map(c=>`<tr><td><b>${esc(c.symbol)}</b> (${esc(c.market)})</td><td class="num">${c.count}</td><td>${c.buy_count}/${c.sell_count}</td><td class="muted">${esc((c.types||[]).join(', '))}</td></tr>`).join('')+'</table>':'<div class="muted">None in window</div>')+
+   `</div><div><b>Unusual Volume + Move Spikes (${sp.length})</b>`+
+   (sp.length?'<table><tr><th>Symbol</th><th>1D%</th><th>RVOL</th><th>Disclosure</th></tr>'+sp.map(v=>`<tr><td><b>${esc(v.symbol)}</b> (${esc(v.market)})</td><td>${fmtPct(v.ret_1d_pct)}</td><td class="num">${v.rvol_20d}x</td><td class="muted">${v.has_disclosure?esc(v.linked_catalysts[0]):'No recent filing'}</td></tr>`).join('')+'</table>':'<div class="muted">None in window</div>')+
+   '</div></div>';
+ }
+}
+async function refreshInvTable(){
+ const inv=await j('/api/investigations?limit=15').catch(()=>[]);
+ document.getElementById('invtable').innerHTML='<table><tr><th>Query</th><th>Kind</th><th>Status</th><th>Done</th><th>Elapsed</th><th>Created</th><th></th></tr>'+
+  inv.map(x=>`<tr><td><b>${esc(x.query)}</b></td><td>${esc(x.kind)}</td><td>${esc(x.status)}</td><td>${x.n_completed}/${x.n_tasks}</td><td>${x.elapsed_s??''}s</td><td class="muted">${fmtTs(x.created_at)}</td><td><a href="#" style="color:#7dd3fc" data-action="viewInv" data-id="${esc(x.investigation_id)}">view</a></td></tr>`).join('')+'</table>';
+}
+
+async function ackAlert(id){
+ await j(`/api/alerts/${encodeURIComponent(id)}/ack`,{method:'POST'});
+ await loadIntelTab();
+ await loadOverview();
+}
+
+async function runInv(){
+ const q=(document.getElementById('invq').value||'').trim();
+ const msg=document.getElementById('invmsg');
+ if(!q){msg.textContent='query required';return}
+ msg.textContent='running…';
+ try{
+  const d=await j('/api/investigations',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({query:q,kind:document.getElementById('invk').value,market:mkt()||'IN'})});
+  msg.textContent=`[${d.status}] ${d.n_tasks} tasks (${d.elapsed_s}s)`;
+  await viewInv(d.investigation_id);
+  await refreshInvTable();
+ }catch(e){msg.textContent='failed: '+e.message}
+}
+
+async function viewInv(id){
+ const d=await j('/api/investigations/'+id).catch(()=>null);
+ const el=document.getElementById('invdetail');
+ if(!d){el.innerHTML='<span class="muted">not found</span>';return}
+ const f=(d.result&&d.result.findings)||[];
+ el.innerHTML=`<div class="card" style="display:block;margin:8px 0"><b>${esc(d.query)}</b> [${esc(d.status)}] ${d.n_completed}/${d.n_tasks} tasks · ${d.elapsed_s??''}s
+  <div class="muted" style="margin-top:4px">${f.map(x=>`${x.ok?'✓':'✗'} <b>${esc(x.capability)}</b>: ${esc(x.summary||x.error||'')}`).join('<br>')}</div></div>`;
+}
+
+function reportTable(id, headers, rows){
+ const host=document.getElementById(id);
+ host.innerHTML=rows.length?'<table><thead><tr>'+
+  headers.map(label=>'<th scope="col">'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'+
+  rows.map(row=>'<tr>'+row.map(value=>'<td>'+esc(value??'—')+'</td>').join('')+'</tr>').join('')+
+  '</tbody></table>':'<div class="muted">No records available</div>';
+}
+
+async function loadSystemTab(){
+ const [u,mm,st,es,experiments,capabilities,kb]=await Promise.all([
+  j('/api/universe').catch(()=>({coverage:[]})),
+  j('/api/ml/models').catch(()=>({capabilities:{},registry:[]})),
+  j('/api/strategies').catch(()=>({strategies:[]})),
+  j('/api/intelligence/event-stats?market='+(mkt()||'IN')).catch(()=>({stats:[]})),
+  j('/api/experiments?limit=10').catch(()=>[]),
+  j('/api/capabilities').catch(()=>null),
+  j('/api/kb').catch(()=>null),
+ ]);
+ document.getElementById('universe').innerHTML='<table><tr><th>Country</th><th>Exchange</th><th>Status</th><th>Count</th></tr>'+
+  (u.coverage||[]).map(x=>`<tr><td>${esc(x.country)}</td><td>${esc(x.exchange)}</td><td>${esc(x.status)}</td><td class="num">${x.count}</td></tr>`).join('')+'</table>';
+ const caps=mm.capabilities||{};
+ document.getElementById('mlmodels').innerHTML=Object.entries(caps).map(([k,v])=>`<span class="pill" style="margin:2px">${esc(k)}: ${esc(v)}</span>`).join('');
+ document.getElementById('evstats').innerHTML=(es.stats||[]).some(r=>r.n_events>0)
+  ?'<table><tr><th>Event Type</th><th>Events</th><th>Eval</th><th>Mean CAR(10d)</th><th>Usable</th></tr>'+(es.stats||[]).filter(r=>r.n_events>0).map(r=>`<tr><td>${esc(r.event_type)}</td><td>${r.n_events}</td><td>${r.n_evaluated}</td><td>${r.mean_car_post??'—'}</td><td>${r.usable?'yes':'no'}</td></tr>`).join('')+'</table>':'';
+ reportTable('experiments',['Date','Subject','Conclusion'],experiments.map(x=>[fmtTs(x.ts),x.subject,x.conclusion]));
+ reportTable('caps',['Capability','Category'],(capabilities?.capabilities||[]).map(x=>[x.name,x.category]));
+ reportTable('kb',['Resource','Author'],(kb?.resources||[]).slice(0,15).map(x=>[x.title,x.author]));
+ document.getElementById('strategies').innerHTML=`<div class="muted" style="margin-bottom:6px">Total ${st.total??0} (${st.screener??0} screener / ${st.apex_native??0} apex)</div><table><tr><th>Strategy</th><th>Family</th><th>Source</th><th>Validation</th></tr>`+
+  (st.strategies||[]).slice(0,25).map(x=>`<tr><td>${esc(x.strategy_id)}</td><td>${esc(x.family)}</td><td class="muted">${esc(x.source)}</td><td>${esc(x.validation)}</td></tr>`).join('')+'</table>';
+}
+
+const rowActions={inspectStock,toggleWatch,assessCompanyVerdict,ackAlert,viewInv,runWorker};
+document.addEventListener('click', async event=>{
+ const item=event.target.closest('[data-action]');
+ if(!item)return;
+ event.preventDefault();
+ const {action,symbol,country,id}=item.dataset;
+ try{
+  await rowActions[action](symbol||id,country);
+ }catch(e){
+  const status=action==='toggleWatch'?document.getElementById('watchMsg'):document.getElementById('invmsg');
+  status.textContent=e.message;
+ }
+});
+
+async function refreshAll(){
+ const active=document.querySelector('.pane.active')?.id;
+ const jobs={
+  'pane-shortlist':[loadShortlist,loadShortlistEngine,loadAiStatus],
+  'pane-overview':[loadMarketMonitor,loadOverview,loadAiStatus],
+  'pane-stocks':[loadStocks],
+  'pane-signals':[loadSignalsTab,loadPredictionOutcomes],
+  'pane-intel':[loadIntelTab,refreshInvTable],
+  'pane-system':[loadOverview,loadSystemTab,loadAiStatus],
+ };
+ await Promise.allSettled((jobs[active]||[]).map(load=>load()));
+}
+async function refreshOnTimer(){
+ if(!document.hidden)await refreshAll();
+ setTimeout(refreshOnTimer,60000);
+}
+refreshOnTimer();
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden)refreshAll();
+});
+</script></body></html>

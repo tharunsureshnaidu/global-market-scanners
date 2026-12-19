@@ -4,6 +4,81 @@ Everything runs from `C:\Users\SI1107\fin\global-market-scanners` on
 Windows; on Linux the same commands work — just use `python`/`pytest`
 instead of `.\.venv\Scripts\python.exe`.
 
+## Start the installed Linux services
+
+Run from the repository root. The user services manage the scheduler and API
+separately, so both need to be active.
+
+```bash
+systemctl --user start apex-scheduler apex-api
+systemctl --user status apex-scheduler apex-api --no-pager
+```
+
+Open [APEX](http://127.0.0.1:8700/). For an installation without user services,
+run `.venv/bin/python -m apex init-db` once, then run
+`.venv/bin/python -m apex run` and
+`.venv/bin/python -m apex api --host 127.0.0.1 --port 8700` in separate terminals.
+
+- **Stock Shortlist** is the starting screen. Choose India, the US, or both
+  and request 10, 12, or 15 names. Candidates need a current scored setup and
+  dated profitability evidence. Expand **Evidence & risks** for source links,
+  promoter and insider disclosures, fundamentals, and policy or procurement
+  records. The 20-session briefing badge marks the candidates that cleared
+  the separate recommendation gate. **What to watch next** gives a
+  conditional business case tied to available evidence.
+- In **Market Overview**, choose a market and open **Why this recommendation** or
+  **Why no candidate qualified**. The saved briefing lists the qualification
+  checks, near misses, and available historical validation metrics. Model
+  forecasts show their own reason and forecast date.
+- In **Signals & Outcomes**, filter **Forecast Outcomes** by symbol and result.
+  Pending means the outcome has yet to be verified. The baseline’s result
+  compares the stock with its benchmark on matching completed dates. A positive
+  stock return can still be an incorrect forecast of outperformance. Repeated
+  forecasts for the same listing, model, horizon, and issue day are excluded.
+- In **Stocks & Watchlist**, search for a company and select **Inspect**, then
+  **Assess Verdict** for the chosen horizon. The verdict displays domain
+  findings, disagreements, missing evidence, and invalidation when available.
+- In **Market Monitor**, read the exchange-local bar interval and data session
+  separately from the time APEX checked for data. Quotes are Yahoo Finance
+  five-minute bars. Scanner research uses daily data.
+
+Useful CLI checks from the repository root:
+
+```bash
+.venv/bin/python -m apex status
+.venv/bin/python -m apex eval
+.venv/bin/python -m apex decide-resolve -m US --horizon 20d --no-persist
+.venv/bin/python -m apex briefing -m IN --from-db --no-persist
+.venv/bin/python -m apex verdict RELIANCE -m IN
+```
+
+`eval` stores outcomes only when the full horizon has completed and stock and
+benchmark prices exist for both matching dates. Today’s daily bar is excluded
+until the next exchange-local day. The direction-model evaluation CLI reports
+actual direction and benchmark-outperformance calibration separately.
+
+### Check local Ollama
+
+Open **Workers & System → Ollama · Local AI** to see the configured models,
+reachability, and counts from the last news extraction batch. For the current
+Linux session the local runtime is managed by the transient user unit
+`apex-ollama.service` at `127.0.0.1:11434`.
+
+```bash
+systemctl --user status apex-ollama --no-pager
+ollama list
+```
+
+For a new session without a running Ollama instance, start it with
+`OLLAMA_HOST=127.0.0.1:11434 ollama serve` as the user who owns the installed
+models. APEX uses the configured small model for relevant financial news and
+optional CLI forecast narratives. Selected material news can receive a second
+extraction pass when the configured large model is installed. The embedding
+model setting is shown separately. Price calculations, model forecasts, and
+recommendation qualification do not require Ollama. Historical forecast rows
+without tracked feature dates remain visible with their numeric projections
+suppressed in the overview.
+
 ## 0. One-time setup
 
 ```powershell

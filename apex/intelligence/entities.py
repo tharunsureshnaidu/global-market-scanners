@@ -23,6 +23,19 @@ log = get_logger("apex.intelligence.entities")
 
 _SUFFIX_RE = re.compile(r"\b(ltd|limited|inc|corp|corporation|co|company|plc|"
                         r"llc|nv|sa|ag|the)\b\.?", re.IGNORECASE)
+_STOP_ACRONYMS = {
+    "RBI", "SEBI", "NSE", "BSE", "NSDL", "CDSL", "MPC", "FPI", "FII", "DII",
+    "PSU", "IPO", "FPO", "QIP", "OFS", "GDP", "CPI", "WPI", "PMI", "IIP",
+    "GST", "TDS", "PAN", "KYC", "EMI", "NPA", "CAR", "ROE", "ROA", "ROCE",
+    "EBITDA", "PAT", "EPS", "PE", "PB", "PS", "EV", "FY", "Q1", "Q2", "Q3",
+    "Q4", "YOY", "QOQ", "MOM", "USD", "INR", "EUR", "GBP", "JPY", "US", "UK",
+    "EU", "UAE", "IMF", "ECB", "FED", "SEC", "FDA", "USFDA", "DOJ", "FTC",
+    "NYSE", "NASDAQ", "MCX", "NCDEX", "AI", "IT", "SUV", "ETF", "REIT",
+    "INVIT", "NFO", "SIP", "AUM", "NAV", "AMC", "RTA", "AGM", "EGM", "BOD",
+    "CEO", "CFO", "COO", "CTO", "MD", "ED", "ID", "XBRL", "PDF", "URL",
+    "API", "BPS", "CR", "MN", "BN", "THE", "AND", "FOR", "WITH", "FROM",
+    "WARN", "WAR",
+}
 
 
 def normalize_name(name: str) -> str:
@@ -50,7 +63,7 @@ def _match_row(sec: Security, confidence: float, via: str) -> Match:
 def resolve_symbol(symbol: str, country: str | None = None) -> Match | None:
     """Resolve a ticker/exchange-symbol to a security. Exact match only."""
     sym = symbol.strip().upper()
-    if not sym:
+    if not sym or sym in _STOP_ACRONYMS:
         return None
     with SessionLocal() as s:
         q = select(Security).where(Security.symbol == sym)
@@ -81,34 +94,54 @@ def resolve_symbol(symbol: str, country: str | None = None) -> Match | None:
 
 def resolve_name(name: str, country: str | None = None) -> Match | None:
     """Resolve a company name (normalized) to a security."""
-    norm = normalize_name(name)
+    raw_name = (name or "").strip()
+    if raw_name.upper() in _STOP_ACRONYMS:
+        return None
+    norm = normalize_name(raw_name)
     if len(norm) < 3:
         return None
+    mkt = country.upper() if country else None
+    compact = raw_name.replace(" ", "")
+    # Short tokens (<=4 chars like "RBI", "JIO", "TCS") must match prefix/word,
+    # never arbitrary substrings inside another company name (e.g. "HESTERBIO").
+    allow_substr = len(norm) >= 5
     with SessionLocal() as s:
-        # Issuer name match
-        issuers = s.execute(
-            select(Issuer).where(Issuer.name.ilike(f"%{name.strip()}%")).limit(5)
-        ).scalars().all()
-        if issuers:
-            iss = issuers[0]
-            sec = s.execute(
-                select(Security)
-                .where(Security.issuer_id == iss.issuer_id)
-                .where(Security.status == ListingStatus.ACTIVE)
-                .limit(1)
-            ).scalar_one_or_none()
-            if sec:
-                return _match_row(sec, 0.85, "issuer_name")
-        # Security name ilike — also try the space-stripped form since
-        # issuer/security names are stored symbol-style ("TATAMOTORS")
-        compact = name.strip().replace(" ", "")
-        sec = s.execute(
+        if allow_substr:
+            iq = select(Issuer).where(Issuer.name.ilike(f"%{raw_name}%"))
+            if mkt:
+                iq = iq.where(Issuer.country == mkt)
+            issuers = s.execute(iq.limit(5)).scalars().all()
+            if issuers:
+                iss = issuers[0]
+                sq = (
+                    select(Security)
+                    .where(Security.issuer_id == iss.issuer_id)
+                    .where(Security.status == ListingStatus.ACTIVE)
+                )
+                if mkt:
+                    sq = sq.where(Security.country == mkt)
+                sec = s.execute(sq.limit(1)).scalar_one_or_none()
+                if sec:
+                    return _match_row(sec, 0.85, "issuer_name")
+
+        cond = (
+            (Security.name.ilike(f"%{raw_name}%"))
+            | (Security.name.ilike(f"%{compact}%"))
+            | (Security.symbol.ilike(f"{compact.upper()}%"))
+            if allow_substr
+            else (
+                (Security.name.ilike(f"{raw_name}%"))
+                | (Security.symbol.ilike(f"{compact.upper()}%"))
+            )
+        )
+        sq = (
             select(Security)
-            .where((Security.name.ilike(f"%{name.strip()}%"))
-                   | (Security.name.ilike(f"%{compact}%")))
+            .where(cond)
             .where(Security.status == ListingStatus.ACTIVE)
-            .limit(1)
-        ).scalar_one_or_none()
+        )
+        if mkt:
+            sq = sq.where(Security.country == mkt)
+        sec = s.execute(sq.limit(1)).scalar_one_or_none()
         if sec:
             return _match_row(sec, 0.8, "security_name")
     return None
@@ -135,4 +168,7 @@ def resolve_all(mentions: list[str], country: str | None = None) -> list[Match]:
 
 def candidate_symbols_from_text(text: str) -> list[str]:
     """Extract likely tickers (ALLCAPS tokens) from text for resolution."""
-    return sorted(set(re.findall(r"\b[A-Z][A-Z&\-]{1,15}\b", text)))[:25]
+    return sorted(
+        t for t in set(re.findall(r"\b[A-Z][A-Z&\-]{1,15}\b", text))
+        if t not in _STOP_ACRONYMS
+    )[:25]

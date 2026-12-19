@@ -367,10 +367,10 @@ def snapshot_rankings(recommendation: dict[str, Any], *,
                 s.add(row)
             row.rank = p.get("rank", i + 1)
             row.score = p.get("score")
-            row.expected_return = None  # not yet predicted per-symbol
-            row.p_outperform = p.get("score")
+            row.expected_return = p.get("expected_return")
+            row.p_outperform = p.get("p_outperform", p.get("score"))
             row.model_agreement = p.get("agreement")
-            row.regime = ""
+            row.regime = str(p.get("regime") or recommendation.get("regime") or "")
             row.model_version = model_ver
             row.n_scored = ens_meta.get("n_scored", 0)
             sec_id = _security_id(s, market, p.get("symbol", ""))
@@ -607,9 +607,12 @@ def record_direction_eval(eval_payload: dict[str, Any], *,
 def _security_id(session, market: str, symbol: str) -> str | None:
     from apex.models import Security
     country = "IN" if market.upper() == "IN" else "US"
+    sym = (symbol or "").strip().upper().split(".")[0]
+    if not sym:
+        return None
     row = session.execute(select(Security).where(
-        Security.country == country, Security.symbol == symbol)
-    ).scalar_one_or_none()
+        Security.country == country, Security.symbol == sym)
+    ).scalars().first()
     return row.security_id if row else None
 
 

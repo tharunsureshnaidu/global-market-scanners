@@ -25,7 +25,7 @@ log = get_logger("apex.workers.entities")
 class EntityResolutionWorker(Worker):
     name = "entity_resolution"
     description = "Resolve mentioned companies -> security_id links"
-    schedule = Schedule(kind="interval", seconds=1800)
+    schedule = Schedule(kind="interval", seconds=600)
 
     def run(self) -> None:
         resolved_events = resolved_items = 0
@@ -68,7 +68,9 @@ class EntityResolutionWorker(Worker):
                     mentions = candidate_symbols_from_text(
                         f"{item.title} {item.content[:2000]}"
                     )
-                matches = resolve_all(mentions)
+                mkt = cls.get("market") or cls.get("country")
+                mkt_arg = mkt if mkt in {"IN", "US"} else None
+                matches = resolve_all(mentions, mkt_arg)
                 cls["resolved_securities"] = [
                     {"security_id": m.security_id, "symbol": m.symbol,
                      "confidence": m.confidence, "via": m.via}

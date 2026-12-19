@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from apex.workers.alerts import AlertWorker
+from apex.workers.alpha_lab import AlphaDiscoveryWorker
 from apex.workers.analysis import (
     CrossMarketWorker,
     DerivativesWorker,
@@ -72,6 +73,7 @@ WORKERS: dict[str, type[Worker]] = {
     # 17c. Event-outcome statistics — measured post-event returns
     "event_stats": EventStatsWorker,
     # 18-19. Predictions & evaluation
+    "alpha_discovery": AlphaDiscoveryWorker,
     "prediction_engine": PredictionWorker,
     "backtest_evaluation": BacktestEvalWorker,
     # 18b. Daily product — morning briefing per market

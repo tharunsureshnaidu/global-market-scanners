@@ -21,7 +21,8 @@ from apex.workers.base import Schedule, Worker
 
 log = get_logger("apex.workers.documents")
 
-UA = {"User-Agent": "APEX research workstation (local)"}
+from apex.connectors.us import EDGAR_HEADERS as _EDGAR_HEADERS
+UA = {"User-Agent": _EDGAR_HEADERS["User-Agent"]}
 MAX_BYTES = 25 * 1024 * 1024  # 25MB cap per document
 
 

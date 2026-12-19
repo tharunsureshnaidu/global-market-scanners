@@ -183,12 +183,27 @@ def ingest_insider_filings(*, days: int = 7, market: str = "IN",
              "xbrl_err": 0, "revised_skipped": 0, "rows": 0,
              "events": 0, "skipped": 0}
     rows: list[dict[str, Any]] = []
+    with SessionLocal() as sx:
+        recent_evs = sx.execute(select(Event.evidence).where(
+            Event.event_type.in_([
+                EventType.INSIDER_BUY, EventType.INSIDER_SELL,
+                EventType.PROMOTER_BUY, EventType.PROMOTER_SELL,
+                EventType.SHARE_PLEDGE, EventType.PLEDGE_REDUCTION,
+            ])
+        ).order_by(Event.created_at.desc()).limit(500)).scalars().all()
+        seen_xbrl = {
+            str(ev.get("xbrl")) for ev in recent_evs
+            if isinstance(ev, dict) and ev.get("xbrl")
+        }
     for f in (res.data or [])[:max_filings]:
         sub = str(f.get("typeOfSubmission") or "")
         if sub and sub.lower() not in ("original", ""):
             stats["revised_skipped"] += 1
             continue
         xml_url = str(f.get("xmlFileName") or "")
+        if xml_url and xml_url in seen_xbrl:
+            stats["skipped"] += 1
+            continue
         if not xml_url:
             stats["xbrl_err"] += 1
             continue
@@ -271,12 +286,83 @@ def _ingest_pit_rows(rows: list[dict[str, Any]], *, market: str,
     return stats
 
 
-def ingest_pledge_data(*, market: str = "IN") -> dict[str, Any]:
-    """Fetch pledge monitor → upsert PledgeSnapshot → change events.
+def ingest_sast_filings(*, market: str = "IN") -> dict[str, Any]:
+    """Ingest SEBI SAST Regulation-29 promoter & substantial deals."""
+    from apex.connectors import india_filings as conn
+    from apex.intelligence.ownership import _emit_event
 
-    Rows carry ``comName`` only; symbols are resolved by exact
-    normalised-name match against stored securities. Unresolved names
-    are counted, never guessed.
+    res = conn.sast_reg29()
+    if not res.ok:
+        return {"error": res.error}
+    init_db()
+    stats = {"rows": len(res.data or []), "events": 0, "skipped": 0}
+    for row in res.data or []:
+        sym = str(row.get("symbol") or "").strip().upper()
+        if not sym:
+            stats["skipped"] += 1
+            continue
+        acq_type = str(row.get("acqSaleType") or "").lower()
+        is_sale = any(k in acq_type for k in ("sale", "dispos", "sell"))
+        is_prom = str(row.get("promoterType") or "").upper() == "Y"
+        et = (
+            (EventType.PROMOTER_SELL if is_sale else EventType.PROMOTER_BUY)
+            if is_prom else
+            (EventType.INSIDER_SELL if is_sale else EventType.INSIDER_BUY)
+        )
+        qty = _f(row.get("noOfShareSale" if is_sale else "noOfShareAcq")) or 0.0
+        pct_after = _f(row.get("totAftShare"))
+        person = str(row.get("acquirerName") or "")[:120]
+        dt_str = str(row.get("sysTime") or row.get("timestamp") or row.get("acquirerDate") or "")
+        pub = _d(dt_str)
+        side = "SELL" if is_sale else "BUY"
+        reg = str(row.get("regType") or "Reg29")
+        headline = (
+            f"SAST {reg} {sym} {side} {int(qty):,} shares"
+            + (f" (post={pct_after:.2f}%)" if pct_after is not None else "")
+            + f" — {person}"
+        )
+        created = _emit_event(
+            event_type=et, symbol=sym, headline=headline[:590],
+            event_date=pub, published_at=pub,
+            materiality=min(1.0, max(0.3, (pct_after or 1.0) / 10.0)),
+            sentiment=-0.35 if is_sale else 0.35,
+            direction="negative" if is_sale else "positive",
+            evidence={
+                "kind": "sast_reg29", "person": person,
+                "promoter": is_prom, "mode": str(row.get("acquisitionMode") or ""),
+                "regulation": reg, "quantity": qty,
+                "post_holding_pct": pct_after,
+                "attachment": row.get("attachement"),
+                "note": "SEBI SAST Reg-29 disclosure",
+            },
+            dedupe_key=f"sast29:{sym}:{person}:{dt_str}:{side}:{int(qty)}",
+            market=market,
+        )
+        stats["events" if created else "skipped"] += 1
+    return stats
+
+
+def _sync_ownership_pledge(symbol: str, as_of_d: date, pct_prom: float | None, *, market: str = "IN") -> None:
+    if pct_prom is None:
+        return
+    from apex.models import OwnershipSnapshot
+    with SessionLocal() as s:
+        snap = s.execute(select(OwnershipSnapshot).where(
+            OwnershipSnapshot.market == market.upper(),
+            OwnershipSnapshot.symbol == symbol.upper(),
+            OwnershipSnapshot.pattern_date == as_of_d,
+        )).scalar_one_or_none()
+        if snap is not None and snap.promoter_pledged_pct is None:
+            snap.promoter_pledged_pct = pct_prom
+            s.commit()
+
+
+def ingest_pledge_data(*, market: str = "IN",
+                       symbols: list[str] | None = None) -> dict[str, Any]:
+    """Fetch pledge monitor -> upsert PledgeSnapshot -> change events.
+
+    When NSE's legacy ``corporate-pledgedata`` endpoint returns empty rows,
+    falls back to statutory SHP XBRL pledge facts for ``symbols``.
     """
     from apex.connectors import india_filings as conn
     from apex.intelligence.ownership import _emit_event
@@ -285,8 +371,55 @@ def ingest_pledge_data(*, market: str = "IN") -> dict[str, Any]:
     if not res.ok:
         return {"error": res.error}
     init_db()
-    stats = {"rows": len(res.data or []), "snapshots": 0,
-             "unresolved": 0, "events": 0}
+    rows = res.data or []
+    stats = {"rows": len(rows), "snapshots": 0,
+             "unresolved": 0, "events": 0, "xbrl_checked": 0}
+    if not rows and symbols:
+        touched_x: set[str] = set()
+        with SessionLocal() as s:
+            for raw_sym in symbols:
+                sym = raw_sym.strip().upper().split(".")[0]
+                if not sym:
+                    continue
+                xr = conn.shp_xbrl_pledge(sym, max_quarters=2)
+                stats["xbrl_checked"] += 1
+                if not xr.ok or not xr.data:
+                    continue
+                for xrow in xr.data:
+                    as_of = _d(xrow.get("as_of"))
+                    if as_of is None:
+                        continue
+                    snap = s.execute(select(PledgeSnapshot).where(
+                        PledgeSnapshot.market == market.upper(),
+                        PledgeSnapshot.symbol == sym,
+                        PledgeSnapshot.as_of == as_of.date(),
+                    )).scalar_one_or_none()
+                    if snap is None:
+                        snap = PledgeSnapshot(
+                            market=market.upper(), symbol=sym,
+                            as_of=as_of.date(), source=xr.source,
+                        )
+                        s.add(snap)
+                        stats["snapshots"] += 1
+                    snap.pledged_shares = xrow.get("pledged_shares")
+                    snap.pct_of_total = xrow.get("pct_of_total")
+                    snap.pct_of_promoter = xrow.get("pct_of_promoter")
+                    snap.promoter_shares = xrow.get("promoter_shares")
+                    snap.broadcast_at = _d(xrow.get("broadcast_at"))
+                    snap.raw = {"xbrl": xrow.get("xbrl")}
+                    stats["rows"] += 1
+                    touched_x.add(sym)
+            s.commit()
+        for sym in sorted(touched_x):
+            stats["events"] += pledge_change_events(sym, market=market)
+            with SessionLocal() as sx:
+                latest_p = sx.execute(select(PledgeSnapshot).where(
+                    PledgeSnapshot.market == market.upper(),
+                    PledgeSnapshot.symbol == sym,
+                ).order_by(PledgeSnapshot.as_of.desc()).limit(1)).scalar_one_or_none()
+            if latest_p is not None:
+                _sync_ownership_pledge(sym, latest_p.as_of, latest_p.pct_of_promoter, market=market)
+        return stats
     touched: set[str] = set()
     with SessionLocal() as s:
         for row in res.data or []:

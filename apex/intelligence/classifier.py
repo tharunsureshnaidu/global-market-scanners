@@ -18,10 +18,13 @@ _RULES: list[tuple[str, list[str]]] = [
                            "net profit rises", "net profit falls", "revenue beats",
                            "quarterly results", "q1 results", "q2 results",
                            "q3 results", "q4 results", "pat rises", "pat falls"]),
-    ("order_win", ["wins order", "order win", "bags order", "secures order",
-                   "order worth", "contract worth", "crore order", "mn order"]),
+    ("order_win", ["wins order", "order win", "bags order", "bagged order",
+                   "secures order", "order worth", "contract worth", "crore order",
+                   "mn order", "awarding of order", "award of order",
+                   "receipt of order", "order(s)/contract(s)", "new order"]),
     ("contract_award", ["contract award", "contract received", "contract secured",
-                        "contract wins", "awarded contract"]),
+                        "contract wins", "awarded contract", "award of contract",
+                        "awarding of contract", "letter of award", "loa received"]),
     ("government_tender", ["tender", "government contract", " PSU ", "psu order",
                            "defence order", "defense order", "railway order"]),
     ("ma_activity", ["acquisition", "acquires", "merger", "takeover", "buyout",
@@ -38,7 +41,7 @@ _RULES: list[tuple[str, list[str]]] = [
                        "offloading stake"]),
     ("insider_buy", ["insider buying", "director buying", "ceo buys", "cfo buys"]),
     ("insider_sell", ["insider selling", "director selling", "ceo sells"]),
-    ("share_pledge", ["pledge", "pledged shares", "shares pledged"]),
+    ("share_pledge", ["pledges", "pledged stake", "pledged shares", "shares pledged", "pledge"]),
     ("pledge_reduction", ["pledge reduction", "unpledged", "releases pledge"]),
     ("mgmt_change", ["ceo resigns", "cfo resigns", "md resigns", "director resigns",
                      "management change", "appoints ceo", "new ceo", "cfo named"]),
@@ -65,6 +68,31 @@ _RULES: list[tuple[str, list[str]]] = [
 ]
 
 _FINANCE_TICKERS = re.compile(r"\b[A-Z][A-Z&\-]{1,15}\b")
+_STOP_ACRONYMS = {
+    "RBI", "SEBI", "NSE", "BSE", "NSDL", "CDSL", "MPC", "FPI", "FII", "DII",
+    "PSU", "IPO", "FPO", "QIP", "OFS", "GDP", "CPI", "WPI", "PMI", "IIP",
+    "GST", "TDS", "PAN", "KYC", "EMI", "NPA", "CAR", "ROE", "ROA", "ROCE",
+    "EBITDA", "PAT", "EPS", "PE", "PB", "PS", "EV", "FY", "Q1", "Q2", "Q3",
+    "Q4", "YOY", "QOQ", "MOM", "USD", "INR", "EUR", "GBP", "JPY", "US", "UK",
+    "EU", "UAE", "IMF", "ECB", "FED", "SEC", "FDA", "USFDA", "DOJ", "FTC",
+    "NYSE", "NASDAQ", "MCX", "NCDEX", "AI", "IT", "SUV", "ETF", "REIT",
+    "INVIT", "NFO", "SIP", "AUM", "NAV", "AMC", "RTA", "AGM", "EGM", "BOD",
+    "CEO", "CFO", "COO", "CTO", "MD", "ED", "ID", "XBRL", "PDF", "URL",
+    "API", "BPS", "CR", "MN", "BN", "THE", "AND", "FOR", "WITH", "FROM",
+    "LTD", "LIMITED", "INC", "CORP", "PLC", "LLC", "PVT", "WARN", "WAR",
+}
+_RULE_REGEXES: list[tuple[str, list[re.Pattern[str]]]] = [
+    (
+        et,
+        [
+            re.compile(r"\b" + re.escape(kw.strip()) + r"\b", re.IGNORECASE)
+            if kw.strip().replace(" ", "").isalnum()
+            else re.compile(re.escape(kw.strip()), re.IGNORECASE)
+            for kw in kws
+        ],
+    )
+    for et, kws in _RULES
+]
 _MARKET_WORDS = re.compile(
     r"\b(stock|share|shares|nifty|sensex|bse|nse|nasdaq|nyse|s&p|dow|ipo|etf|"
     r"market cap|dividend|bonus|split|quarterly|fy\d{2,4}|crore|lakh|million|"
@@ -97,18 +125,20 @@ def classify(title: str, content: str = "") -> dict[str, Any]:
     full = f"{title}\n{content[:4000]}"
 
     is_financial = bool(_MARKET_WORDS.search(text)) or any(
-        k in text for _, kws in _RULES for k in kws
+        rx.search(text) for _, rxs in _RULE_REGEXES for rx in rxs
     )
 
     event_type = "other"
-    for et, kws in _RULES:
-        if any(k in text for k in kws):
+    for et, rxs in _RULE_REGEXES:
+        if any(rx.search(text) for rx in rxs):
             event_type = et
             break
 
-    # Companies: capitalised tokens that look like tickers, plus matches
-    # against a small known-name map done by the caller.
-    companies = sorted(set(_FINANCE_TICKERS.findall(full)))[:10]
+    # Companies: capitalised tokens excluding common regulatory/macro acronyms.
+    companies = sorted(
+        t for t in set(_FINANCE_TICKERS.findall(full))
+        if t not in _STOP_ACRONYMS
+    )[:10]
 
     sector = None
     for word, sec in _SECTOR_WORDS.items():

@@ -58,44 +58,49 @@ def predict_bands(
     if not ycol:
         return {"error": "no label column"}
     y = ydf[ycol[0]].to_numpy(dtype=float)
+    dates = pd.to_datetime(Xdf["date"])
+    latest = dataset.get("X_latest")
+    if latest is None:
+        latest = Xdf.loc[dates == dates.max()]
+    if latest.empty:
+        return {"error": "no features for the latest market session"}
+    last_date = pd.Timestamp(latest["date"].max())
+    sub = latest.loc[pd.to_datetime(latest["date"]) == last_date]
     ok = np.isfinite(X).all(axis=1) & np.isfinite(y)
-    X, y = X[ok], y[ok]
-    if len(y) < 200:
-        return {"error": f"need >=200 rows for quantile fit, got {len(y)}"}
+    ends = dataset.get("label_end")
+    if ends is not None:
+        label_dates = pd.to_datetime(ends)
+        ok &= label_dates <= last_date
+    unique_dates = pd.DatetimeIndex(dates[ok].unique()).sort_values()
+    if ok.sum() < 200 or len(unique_dates) < 2:
+        return {"error": f"need >=200 rows across multiple sessions for quantile fit, got {ok.sum()}"}
+    split = min(len(unique_dates) - 1, max(1, int(len(unique_dates) * train_frac)))
+    boundary = unique_dates[split]
+    train = ok & (dates < boundary)
+    test = ok & (dates >= boundary)
+    if ends is not None:
+        train &= label_dates < boundary
+    if not train.any() or not test.any():
+        return {"error": "no purged train/validation split"}
 
-    # time-ordered split
-    dates = pd.to_datetime(Xdf.loc[ok, "date"]).values
-    order = np.argsort(dates, kind="stable")
-    X, y = X[order], y[order]
-    split = int(len(y) * train_frac)
-    Xtr, Xte, ytr, yte = X[:split], X[split:], y[:split], y[split:]
-
-    models = {q: _hgb_quantile_factory(q)() for q in quantiles}
-    for q, m in models.items():
-        m.fit(Xtr, ytr)
-
-    # pinball loss on test per quantile
+    # Validate on a later date block, then refit using all mature labels.
+    inference = sub[feat_cols].to_numpy(dtype=float)
     losses = {}
-    for q, m in models.items():
-        pred = m.predict(Xte)
-        err = yte - pred
-        losses[f"q{int(q * 100):02d}"] = round(
+    preds = {}
+    for q in quantiles:
+        model = _hgb_quantile_factory(q)()
+        model.fit(X[train], y[train])
+        err = y[test] - model.predict(X[test])
+        losses[f"q{int(round(q * 100)):02d}"] = round(
             float(np.mean(np.maximum(q * err, (q - 1) * err))), 6)
-
-    # latest cross-section: last date's rows
-    last_date = pd.Timestamp(dates[-1])
-    latest_mask = pd.to_datetime(Xdf.loc[ok, "date"]).values == \
-        np.datetime64(last_date)
-    idx = np.where(latest_mask)[0]
-    # rebuild aligned frame for symbol lookup
-    sub = Xdf.loc[ok].iloc[idx]
-    preds = {q: m.predict(X[idx]) for q, m in models.items()}
+        model.fit(X[ok], y[ok])
+        preds[q] = model.predict(inference)
     qkeys = [f"q{int(round(q * 100)):02d}" for q in quantiles]
-    qpos = {q: i for i, q in enumerate(quantiles)}
     rows = []
     for i, (_, row) in enumerate(sub.iterrows()):
-        band = {k: round(float(preds[q][i]), 5)
-                for k, q in zip(qkeys, quantiles)}
+        # Independent fits can cross; rearrange outputs in quantile order.
+        values = sorted(round(float(preds[q][i]), 5) for q in quantiles)
+        band = dict(zip(qkeys, values))
         lo = band.get("q25", band[qkeys[0]])
         hi = band.get("q75", band[qkeys[-1]])
         med = band.get("q50", band[qkeys[len(qkeys) // 2]])
@@ -111,13 +116,14 @@ def predict_bands(
     return {
         "task": dataset.get("task"),
         "quantiles": list(quantiles),
-        "n_train": int(len(ytr)), "n_test": int(len(yte)),
+        "n_train": int(train.sum()), "n_test": int(test.sum()),
+        "n_final_fit": int(ok.sum()),
         "test_pinball": losses,
         "latest_date": str(last_date.date()),
         "bands": rows,
         "note": ("bands are model quantiles of the *return label*, not "
-                 "price levels; q05<q25<median<q75<q95 is enforced by "
-                 "construction only approximately (separate fits)"),
+                 "price levels; independently fitted quantiles are sorted "
+                 "when their estimates cross"),
     }
 
 

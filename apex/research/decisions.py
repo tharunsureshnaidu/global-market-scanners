@@ -159,6 +159,7 @@ def decide_market(
     from apex.ml import datasets as ds_mod
     from apex.ml import meta as meta_mod
     from apex.ml import quantile as qmod
+    from apex.ml import tasks as task_mod
 
     cfg = config or DirectionConfig(horizon=horizon)
     country = "IN" if market.lower() in {"india", "in"} else "US"
@@ -167,9 +168,7 @@ def decide_market(
     # inductive biases actually differ
     model_names = models or ["logistic_reg", "hgb_clf", "lgbm_clf",
                              "xgb_clf", "rf_clf", "catboost_clf"]
-    horizon_days = {"5d": 7, "10d": 14, "20d": 28, "60d": 84,
-                    "90d": 126, "126d": 176, "252d": 352}.get(
-        horizon, 28)
+    horizon_days = task_mod._hz(horizon)
     cfg.neutral_band = cfg.neutral_band or _neutral_band_for(
         country, horizon_days)
 
@@ -224,7 +223,8 @@ def decide_market(
         band_res = qmod.predict_bands(ds_ret)
         if "error" not in band_res:
             for b in band_res.get("bands", []):
-                bands[b["symbol"]] = b
+                if b["date"] == latest["as_of"]:
+                    bands[b["symbol"]] = b
 
     # ---- 3. per-symbol decision -----------------------------------------
     regime = _regime(country)
@@ -235,7 +235,8 @@ def decide_market(
             sym, country, horizon, p_out.get(sym), bands.get(sym),
             cfg, regime, fitted, latest.get("scores", {}).get(sym, {}),
             oof_res["members"],
-            event_ctx=_event_context(country, sym)))
+            event_ctx=_event_context(country, sym),
+            latest_feature_date=latest["as_of"] if sym in p_out else None))
 
     # ---- 3b. §E attribute enrichment (sector + signal features) ---------
     attrs = _symbol_attrs(country, symbols, ds)
@@ -273,6 +274,22 @@ def decide_market(
     if persist:
         try:
             from apex.ml import contracts as _c
+            _c.register_features()
+            _c.record_run(
+                model_name=f"meta_{cfg.meta_method}",
+                task=cfg.task,
+                kind="ensemble",
+                horizon=horizon,
+                features=list(ds.get("feature_names") or []),
+                universe=f"{country}_top{limit}",
+                benchmark="^NSEI" if country == "IN" else "SPY",
+                metrics={
+                    **(fitted.get("oof_metrics") or {}),
+                    "n_oof": oof_res.get("n_rows"),
+                    "n_members": len(oof_res.get("members") or []),
+                },
+                notes=f"members={','.join(oof_res.get('members') or [])}",
+            )
             out["persistence"] = _c.snapshot_decisions(out)
         except Exception as exc:  # noqa: BLE001
             out["persistence"] = {"error": str(exc)[:200]}
@@ -341,6 +358,7 @@ def _decide_one(
     cfg: DirectionConfig, regime: str,
     fitted: dict, member_scores: dict, members: list[str],
     event_ctx: dict | None = None,
+    latest_feature_date: str | None = None,
 ) -> dict[str, Any]:
     """One security → one decision with full evidence payload."""
     reasons: list[str] = []
@@ -413,9 +431,9 @@ def _decide_one(
                    - (spread if n_members else 0.5) * 0.5
                    - data_unc * 0.5)), 4)
 
-    # expected excess vs benchmark: benchmark drift proxy = 0 for the
-    # horizon (honest: we don't forecast the index here)
-    e_excess = e_ret  # absolute; benchmark-relative needs bench forecast
+    # The classifier yields a probability, with no forecast of benchmark
+    # return magnitude from which to compute an expected excess return.
+    e_excess = None
 
     # --- direction classification ----------------------------------------
     direction, why = _classify(
@@ -479,6 +497,8 @@ def _decide_one(
                 "up_p": cfg.up_p, "down_p": cfg.down_p,
             },
             "data_freshness": fresh,
+            "forecast_inputs": {"benchmark_probability_date": latest_feature_date,
+                                "return_distribution_date": band.get("date") if band else None},
             "events": event_ctx,
             "provenance": ("ml.meta OOF + ml.quantile bands + costs "
                            "+ event_type_stats (context only)"),
@@ -509,7 +529,9 @@ def _classify(*, p_out, p_pos, p_neg, e_ret, cfg, reasons) -> tuple[str, str]:
         (p_out <= cfg.down_p and e_ret > cfg.neutral_band)
 
     if conflict:
-        return "NEUTRAL", "probability and return sign conflict"
+        if e_ret > 0:
+            return "NEUTRAL", "Qualification conflict: positive modeled return with benchmark underperformance signal"
+        return "NEUTRAL", "Qualification conflict: negative modeled return with benchmark outperformance signal"
     if up_evidence:
         return "UP", f"P(out)={p_out:.2f}≥{cfg.up_p}, E[r]={e_ret:+.3f}"
     if down_evidence:
@@ -740,43 +762,36 @@ def _resolve_rows(preds: list[dict], country: str, horizon_days: int,
         bdf = price_store.load(country, bench)
         if bdf.empty:
             bdf = price_store.fetch_yf(bench, period="5y")
-    bsub = bdf.copy()
-    bsub["date"] = pd.to_datetime(bsub["date"]).dt.tz_localize(None)
-    bsub = bsub.sort_values("date")
+    from apex.core.markets import MARKETS
+    from apex.predictions.ledger import return_between, session_window
 
+    if bdf.empty:
+        return []
+    bench_close = (bdf.drop_duplicates("date", keep="last").set_index("date")
+                   .sort_index()["close"].astype(float))
+    cutoff = MARKETS[country].now_local().date()
     results = []
-    cutoff_early = pd.Timestamp.now() - pd.Timedelta(days=horizon_days * 2)
     for p in preds:
-        as_of = pd.Timestamp(p["as_of"])
-        if as_of < cutoff_early:
-            continue  # too old — likely already resolved in earlier run
-        df = price_store.load(country, p["symbol"])
+        # Persisted live forecasts cannot enter at a close before publication.
+        # Research replay inputs without an issuance date use their snapshot date.
+        issued = pd.Timestamp(p.get("issued_on") or p["as_of"]).date()
+        window = session_window(bench_close, issued, horizon_days, cutoff)
+        if window is None:
+            continue
+        df = price_store.load(country, p.get("yf_symbol") or p["symbol"])
         if df.empty:
             continue
-        d = df.copy()
-        d["date"] = pd.to_datetime(d["date"]).dt.tz_localize(None)
-        d = d.sort_values("date")
-        future = d[d["date"] > as_of]
-        if len(future) < horizon_days:
-            continue  # horizon hasn't elapsed
-        entry = d[d["date"] <= as_of].iloc[-1]["close"] \
-            if (d["date"] <= as_of).any() else None
-        if entry is None or entry <= 0:
+        stock = (df.drop_duplicates("date", keep="last").set_index("date")
+                 .sort_index()["close"].astype(float))
+        entry, exit = window
+        ret = return_between(stock, entry, exit)
+        b_ret = return_between(bench_close, entry, exit)
+        if ret is None or b_ret is None:
             continue
-        exit_px = future.iloc[min(horizon_days, len(future)) - 1]["close"]
-        ret = float(exit_px / entry - 1)
-        # benchmark over same window
-        b_fut = bsub[bsub["date"] > as_of]
-        b_entry = bsub[bsub["date"] <= as_of].iloc[-1]["close"] \
-            if (bsub["date"] <= as_of).any() else None
-        b_ret = None
-        if b_entry and len(b_fut) >= horizon_days:
-            b_ret = float(b_fut.iloc[horizon_days - 1]["close"]
-                          / b_entry - 1)
-        results.append({**p, "realized_return": ret,
-                        "benchmark_return": b_ret,
-                        "excess_return": (ret - b_ret)
-                        if b_ret is not None else None})
+        results.append({**p, "realized_return": ret, "benchmark_return": b_ret,
+                        "excess_return": ret - b_ret, "entry_date": entry.date(),
+                        "exit_date": exit.date()})
+
     return results
 
 
@@ -798,28 +813,40 @@ def resolve_directions(
 
     from apex.analysis import prices as price_store
     from apex.db import SessionLocal, init_db
-    from apex.models import DirectionPrediction
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+
+    from apex.core.markets import MARKETS
+    from apex.models import DirectionPrediction, Security
 
     init_db()
     country = "IN" if market.lower() in {"india", "in"} else "US"
-    horizon_days = {"5d": 7, "10d": 14, "20d": 28, "60d": 84,
-                    "90d": 126, "126d": 176, "252d": 352}.get(horizon, 28)
+    if not horizon.endswith("d") or not horizon[:-1].isdigit() or int(horizon[:-1]) < 1:
+        return {"error": "horizon must be a positive number of trading sessions", "horizon": horizon}
+    horizon_days = int(horizon[:-1])
 
     with SessionLocal() as s:
-        q = select(DirectionPrediction).where(
+        q = select(DirectionPrediction, Security).outerjoin(
+            Security, DirectionPrediction.security_id == Security.security_id
+        ).where(
             DirectionPrediction.market == country,
             DirectionPrediction.horizon == horizon)
         if as_of:
             q = q.where(DirectionPrediction.as_of_date == as_of)
         rows = s.execute(q.order_by(
             DirectionPrediction.as_of_date.desc()).limit(5000)
-        ).scalars().all()
+        ).all()
         preds = [{
             "symbol": r.symbol, "direction": r.direction,
-            "p_up": r.p_up, "expected_return": r.expected_return,
+            "p_up": r.p_up, "p_outperform": r.p_outperform,
+            "expected_return": r.expected_return,
             "as_of": r.as_of_date, "regime": r.regime or "",
+            "issued_on": max(r.as_of_date, r.created_at.replace(tzinfo=timezone.utc)
+                             .astimezone(ZoneInfo(MARKETS[country].timezone)).date()),
+            "yf_symbol": sec.yf_symbol if sec else r.symbol,
+            "sector": (sec.sector if sec else None) or "unknown",
             "event_context": (r.evidence or {}).get("event_context"),
-        } for r in rows]
+        } for r, sec in rows]
 
     if not preds:
         return {"error": "no direction_predictions to resolve",
@@ -830,23 +857,6 @@ def resolve_directions(
     if bdf.empty:
         bdf = price_store.fetch_yf(bench, period="5y")
 
-    # sector per symbol for §F by-sector accountability
-    sector_of: dict[str, str] = {}
-    try:
-        from sqlalchemy import select
-        from apex.models import Security
-        syms = sorted({p["symbol"] for p in preds})
-        with SessionLocal() as s:
-            for sym, sec in s.execute(select(
-                    Security.symbol, Security.sector).where(
-                    Security.country == country,
-                    Security.symbol.in_(syms))).all():
-                sector_of[sym] = sec or "unknown"
-    except Exception:  # noqa: BLE001
-        pass
-    for p in preds:
-        p["sector"] = sector_of.get(p["symbol"], "unknown")
-
     results = _resolve_rows(preds, country, horizon_days, bdf=bdf)
 
     metrics = _eval_metrics(results)
@@ -854,7 +864,8 @@ def resolve_directions(
     out = {"market": country, "horizon": horizon,
            "as_of": as_of_dates[-1] if as_of_dates else None,
            "as_of_dates": as_of_dates,
-           "n_resolved": len(results), "metrics": metrics,
+           "n_predictions": len(preds), "n_resolved": len(results),
+           "n_unresolved": len(preds) - len(results), "metrics": metrics,
            "sample": results[:10]}
     if persist and results:
         try:
@@ -869,8 +880,7 @@ def _eval_metrics(results: list[dict], *,
                   _nested: bool = False) -> dict[str, Any]:
     if not results:
         return {"error": "nothing resolved yet"}
-    n = len(results)
-    decided = [r for r in results if r["direction"] != "ABSTAIN"]
+    decided = [r for r in results if r["direction"] in {"UP", "DOWN"}]
     # directional correctness: UP & ret>0 | DOWN & ret<0
     correct = [r for r in decided
                if (r["direction"] == "UP" and r["realized_return"] > 0)
@@ -886,35 +896,31 @@ def _eval_metrics(results: list[dict], *,
                 or (cls == "DOWN" and r["realized_return"] < 0)]
         prec[cls] = round(len(hits) / len(cls_rows), 4) \
             if cls_rows else None
-    # calibration: mean p_up vs realized positive rate (rough)
-    p_up_rows = [r for r in results if r.get("p_up") is not None]
+    # The model's probability target is beating the benchmark.
+    paired = [
+        (r.get("p_outperform") if r.get("p_outperform") is not None else r.get("p_up"),
+         r.get("excess_return"))
+        for r in results
+    ]
+    paired = [(p, excess) for p, excess in paired if p is not None and excess is not None]
     calib = None
-    if p_up_rows:
-        mean_p = float(np.mean([r["p_up"] for r in p_up_rows]))
-        pos_rate = float(np.mean(
-            [r["realized_return"] > 0 for r in p_up_rows]))
-        calib = {"mean_p_up": round(mean_p, 4),
-                 "realized_pos_rate": round(pos_rate, 4),
-                 "gap": round(mean_p - pos_rate, 4)}
-    # rank IC: p_up vs realized return (spearman)
     ic = None
-    if len(p_up_rows) >= 10:
-        try:
-            from scipy.stats import spearmanr
-            xs = [r["p_up"] for r in p_up_rows]
-            ys = [r["realized_return"] for r in p_up_rows]
-            ic = round(float(spearmanr(xs, ys).statistic), 4)
-        except Exception:  # noqa: BLE001
-            pass
-    # top-K: mean return of top-5 p_up vs universe mean
     top_k = None
-    if len(p_up_rows) >= 10:
-        ranked = sorted(p_up_rows, key=lambda r: r["p_up"],
-                        reverse=True)[:5]
-        allr = [r["realized_return"] for r in p_up_rows]
-        top_k = {"top5_mean_ret": round(float(np.mean(
-            [r["realized_return"] for r in ranked])), 5),
-            "universe_mean_ret": round(float(np.mean(allr)), 5)}
+    if paired:
+        mean_p = float(np.mean([p for p, _ in paired]))
+        outcome_rate = float(np.mean([excess > 0 for _, excess in paired]))
+        calib = {"n": len(paired), "mean_p_outperform": round(mean_p, 4),
+                 "realized_outperformance_rate": round(outcome_rate, 4),
+                 "gap": round(mean_p - outcome_rate, 4)}
+    if len(paired) >= 10:
+        from scipy.stats import spearmanr
+
+        probs, excess = zip(*paired)
+        if len(set(probs)) > 1 and len(set(excess)) > 1:
+            ic = round(float(spearmanr(probs, excess).statistic), 4)
+        ranked = sorted(paired, key=lambda pair: pair[0], reverse=True)[:5]
+        top_k = {"top5_mean_excess": round(float(np.mean([x for _, x in ranked])), 5),
+                 "universe_mean_excess": round(float(np.mean(excess)), 5)}
     by_regime: dict[str, Any] = {}
     if not _nested:
         for key in ("regime", "sector"):
@@ -955,16 +961,17 @@ def _eval_metrics(results: list[dict], *,
                      "note": ("<1 = NEUTRAL names were genuinely "
                               " quieter than decided names")}
     return {
-        "n_decided": len(decided), "n_abstain": n - len(decided),
+        "n_decided": len(decided),
+        "n_neutral": sum(r["direction"] == "NEUTRAL" for r in results),
+        "n_abstain": sum(r["direction"] == "ABSTAIN" for r in results),
         "directional_accuracy": round(acc, 4) if acc is not None else None,
         "precision": prec, "calibration": calib,
-        "rank_ic_p_up": ic, "top_k": top_k,
+        "rank_ic_outperformance": ic, "rank_ic_p_up": ic, "top_k": top_k,
         "by_regime": by_regime,
         "expected_vs_realized": evr,
         "neutral_performance": neut_perf,
-        "note": ("resolved on stored daily bars; delisted/suspended "
-                 "names drop out silently — treat as exploratory until "
-                 "survivorship-free universe exists"),
+        "note": ("completed matched market sessions; absent or incomplete "
+                 "stock histories are excluded from the evaluated sample"),
     }
 
 

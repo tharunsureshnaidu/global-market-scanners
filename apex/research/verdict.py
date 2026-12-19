@@ -120,6 +120,7 @@ def _find_security(symbol: str, market: str) -> Security | None:
 
 def _price_frame(country: str, sec: Security | None,
                  symbol: str) -> pd.DataFrame:
+    import os
     from apex.analysis import prices as price_store
     suffix = ".NS" if country == "IN" else ""
     cands = ([sec.yf_symbol, sec.symbol, symbol, f"{symbol}{suffix}"]
@@ -131,6 +132,12 @@ def _price_frame(country: str, sec: Security | None,
         df = price_store.load(country, cand)
         if not df.empty:
             return df
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        primary = (sec.yf_symbol if sec is not None else f"{symbol}{suffix}")
+        if primary:
+            df = price_store.ensure_fresh(country, primary, min_bars=250, max_stale_days=1)
+            if not df.empty:
+                return df
     return pd.DataFrame()
 
 
@@ -141,7 +148,14 @@ def _d_fundamental(sec: Security | None) -> tuple[dict, dict | None]:
     from apex.analysis import fundamentals as fund_mod
     from apex.analysis import scoring as scoring_mod
 
+    import os
     fund = fund_mod.latest_snapshot(sec.security_id)
+    if not fund and not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            fund_mod.snapshot_security(sec)
+            fund = fund_mod.latest_snapshot(sec.security_id)
+        except Exception:  # noqa: BLE001
+            pass
     if not fund:
         return _unknown("fundamental", "no fundamental snapshot"), None
     q, mq = scoring_mod.score_quality(fund)
@@ -259,16 +273,17 @@ def _d_quantitative(symbol: str, country: str,
     conf = 0.75 if not abstains else 0.45
     if (row.member_spread or 0) > 0.3:
         conf *= 0.7
+    p_outperform = row.p_outperform if row.p_outperform is not None else row.p_up
     return _domain(
         "quantitative", direction, conf,
-        data={"direction": row.direction, "p_up": row.p_up,
+        data={"direction": row.direction, "p_outperform": p_outperform,
               "expected_return": row.expected_return,
               "as_of": str(row.as_of_date),
               "regime": row.regime,
               "member_spread": row.member_spread,
               "n_members": row.n_members},
         evidence=[f"ensemble {row.direction} "
-                  f"p_up={row.p_up} horizon={decision_horizon}"],
+                  f"P(outperform)={p_outperform} over {decision_horizon}"],
         limitations=[f"abstain_note:{a}" for a in abstains[:3]])
 
 

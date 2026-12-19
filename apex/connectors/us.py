@@ -29,10 +29,17 @@ log = get_logger("apex.connectors.us")
 EDGAR_BASE = "https://data.sec.gov"
 # company_tickers.json lives on www.sec.gov; submissions API is on data.sec.gov
 EDGAR_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+import os as _os
+
+_DEFAULT_SEC_UA = "APEX research workstation admin@example.com"
+_CFG_SEC_UA = _os.environ.get("APEX_SEC_USER_AGENT", "").strip()
+if not _CFG_SEC_UA or _CFG_SEC_UA == "Your Name you@example.com":
+    _CFG_SEC_UA = _DEFAULT_SEC_UA
+
 EDGAR_HEADERS = {
     # SEC fair-access policy requires a declared UA with a real-looking
     # contact; "localhost" UAs are rejected with 403.
-    "User-Agent": "APEX research workstation admin@example.com",
+    "User-Agent": _CFG_SEC_UA,
     "Accept-Encoding": "gzip, deflate",
 }
 
@@ -189,9 +196,9 @@ def yf_ticker_info(symbol: str) -> ProviderResult:
 def yf_ohlcv(symbol: str, period: str = "6mo") -> ProviderResult:
     """Daily OHLCV for one symbol. ``period`` like '6mo', '1y', 'max'."""
     try:
-        import yfinance as yf
+        from apex.analysis.prices import download_yf
 
-        df = yf.download(
+        df = download_yf(
             symbol, period=period, interval="1d", auto_adjust=True,
             progress=False,
         )

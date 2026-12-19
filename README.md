@@ -213,6 +213,18 @@ python -m apex ir add RELIANCE https://www.ril.com/investors/investor-relations
 python -m apex ir crawl                         # poll registered IR sources
 ```
 
+The dashboard's Market Monitor shows regular-session five-minute Yahoo Finance
+bars for selected India and US instruments. It refreshes once per minute while
+the overview is visible and shows the exchange-local bar time, change from the
+previous session's last bar, range, and breadth within each displayed basket.
+The API serves the latest cached intraday bar or a labeled stored daily price
+when the provider cannot supply current data. Delivery delays vary by exchange.
+Opportunity scores display both the evaluation date and, when available, the
+daily bar date used for technical evidence.
+
+Read the monitor with `GET /api/market-monitor?market=IN` (or `market=US`).
+Use `GET /api/scores?country=IN&latest_only=true` for one score per active listing.
+
 Worker state (heartbeats, checkpoints, retries) lives in `data/`; prices in
 `data/prices/*.parquet`. Architecture, provider audit, known limitations and
 licence audit are in [`docs/`](docs/) (`REPOSITORY_AUDIT.md`,

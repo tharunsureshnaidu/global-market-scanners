@@ -25,7 +25,7 @@ class Base(DeclarativeBase):
 def _make_engine(url: str) -> Engine:
     kwargs: dict = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
-        kwargs["connect_args"] = {"check_same_thread": False}
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30.0}
     engine = create_engine(url, **kwargs)
 
     if url.startswith("sqlite"):
@@ -34,6 +34,7 @@ def _make_engine(url: str) -> Engine:
         def _sqlite_pragmas(dbapi_conn, _):  # noqa: ANN001
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA busy_timeout=30000")
             cur.execute("PRAGMA foreign_keys=ON")
             cur.execute("PRAGMA synchronous=NORMAL")
             cur.close()

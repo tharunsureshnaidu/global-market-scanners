@@ -3,6 +3,29 @@
 Honest list of what does not work yet, works partially, or is a known risk.
 Ordered roughly by impact.
 
+## Operational validation on 6 December 2026
+
+| Area | Readiness | Observed evidence and remaining work |
+|---|---|---|
+| Local API, scheduler, and research views | VERIFIED | Both services ran locally. Dashboard and API paths were exercised against the working database. |
+| Stored daily price quality | PARTIALLY VERIFIED | The 50-symbol API samples contained 50 fresh histories for India and 48 for the US. The sample does not establish full-universe or point-in-time accuracy. |
+| Intraday data | PARTIALLY VERIFIED | Both baskets returned the last completed session. In-session latency, licensed tick data and venue-specific auctions remain unverified. |
+| Prediction outcomes | PARTIALLY VERIFIED | Exact matched-session evaluation was tested with known prices. The working ledger had 254 baseline records, including 121 same-day duplicates, and zero matured outcomes. |
+| Recommendation evidence | PARTIALLY VERIFIED | Both 5 December briefings abstained. The 6 December rebuild used 4 December features, produced one qualified India candidate, and abstained on all US candidates after the US validation score failed its gate. Live forward skill and execution costs have yet to be validated. |
+| Collective verdict | PARTIALLY VERIFIED | Existing seven-domain verdicts expose evidence and conflicts. Full business coverage, independent model contribution, and historical reproducibility require further validation. |
+| News, event, ownership, and governance research | PARTIALLY VERIFIED | US event statistics and Reliance ownership returned stored records. The latest Reliance ownership period was 30 September 2026. Source verification, linkage accuracy, and broader coverage need separate testing. |
+| Fundamental and risk research | PARTIALLY VERIFIED | AAPL company report and risk APIs returned stored evidence and risk measures. A source-to-ratio reconciliation and out-of-sample risk calibration remain open. |
+| ML registry and orchestration | PARTIALLY VERIFIED | The API reported 11 investigation capabilities and an empty model registry. Saved briefing holdout results exist outside the registry. Model registration, training lineage, and adaptive investigation coverage need verification. |
+| Full point-in-time coverage and global readiness | NOT VERIFIED | Confirm historical data availability, survivorship, regulatory disclosures, model dependence, and expansion beyond the running India/US service before claiming readiness. |
+
+The rebuilt forecasts use separate unlabeled inference rows and exclude
+benchmark labels whose future comparison is unavailable. Quantile validation
+uses a purged date split when label-end dates are available. These fixes
+do not establish live model skill or a fully point-in-time historical panel.
+The local 3B Ollama classifier produced a structured smoke-test response.
+This verifies connectivity and schema conformance, while semantic extraction
+quality remains subject to evidence review.
+
 ## Coverage gaps
 
 1. **NSE SME universe missing.** The SME listing CSV endpoint returns 404.
@@ -20,8 +43,11 @@ Ordered roughly by impact.
    `yfinance` symbol is `None`; BSE-only listings get no OHLCV until a
    BSE→Yahoo mapping is built.
 
-4. **Intraday data absent.** All prices are daily. VWAP, intraday volume
-   profile, and live monitoring are out of scope for v1 hardware anyway.
+4. **Intraday coverage is a sample.** The market monitor polls Yahoo Finance
+   five-minute bars for an India and US basket. Provider delays, past sessions,
+   forming bars, and fallback prices affect what is shown. Regular-session
+   labels use a schedule with a partial exchange holiday calendar. Live
+   scanner-wide breadth and exchange-feed latency are unverified.
 
 5. **Derivatives data thin.** F&O OI/IV/PCR is "where reliable data exists"
    — currently yfinance options chains only; labelled delayed/incomplete.
